@@ -15,6 +15,13 @@ struct FeedView: View {
     /// layout it is trying to measure.
     @State private var width: CGFloat = 0
 
+    /// Owned by the view, not the reducer: what is worth speculatively downloading is a
+    /// function of where the user is looking, and where the user is looking is not state
+    /// the app has any business remembering.
+    @State private var prefetch = CardImagePrefetcher()
+
+    @Environment(\.displayScale) private var scale
+
     private static let columnCount = 2
 
     private var columnWidth: CGFloat {
@@ -65,24 +72,44 @@ struct FeedView: View {
                     .padding(.horizontal, CardMetrics.gutter)
             }
 
-            HStack(alignment: .top, spacing: CardMetrics.gutter) {
-                ForEach(
-                    Array(Masonry.columns(store.cards, count: Self.columnCount, width: columnWidth).enumerated()),
-                    id: \.offset
-                ) { _, column in
-                    LazyVStack(spacing: CardMetrics.gutter) {
-                        // Identified by the backend's id, so a tile that gains a tag
-                        // re-evaluates alone and its neighbours do not.
-                        ForEach(column) { card in
-                            CardTile(card: card, width: columnWidth)
+            // Before the first layout pass there is no width to pack against, and an image
+            // requested at zero pixels is a decode we would have to throw away — and a
+            // poisoned cache key besides.
+            if columnWidth > 0 {
+                HStack(alignment: .top, spacing: CardMetrics.gutter) {
+                    ForEach(
+                        Array(Masonry.columns(store.cards, count: Self.columnCount, width: columnWidth).enumerated()),
+                        id: \.offset
+                    ) { index, column in
+                        LazyVStack(spacing: CardMetrics.gutter) {
+                            // Identified by the backend's id, so a tile that gains a tag
+                            // re-evaluates alone and its neighbours do not.
+                            ForEach(Array(column.enumerated()), id: \.element.id) { position, card in
+                                CardTile(card: card, width: columnWidth)
+                                    // The frontier is wherever a tile last came into being.
+                                    // `LazyVStack` only builds tiles near the viewport, so
+                                    // this fires exactly where the user is looking.
+                                    .onAppear {
+                                        prefetch.frontier(
+                                            position,
+                                            of: index,
+                                            in: column,
+                                            width: columnWidth,
+                                            scale: scale
+                                        )
+                                    }
+                            }
                         }
+                        .frame(width: columnWidth)
                     }
-                    .frame(width: columnWidth)
                 }
+                .padding(CardMetrics.gutter)
             }
-            .padding(CardMetrics.gutter)
         }
         .accessibilityIdentifier(AccessibilityID.feedGrid)
+        // A shelf we have left is not worth another byte, and neither is a feed off screen.
+        .onChange(of: store.lifecycle) { prefetch.stop() }
+        .onDisappear { prefetch.stop() }
     }
 
     @ToolbarContentBuilder
@@ -113,46 +140,51 @@ private struct CardTile: View {
     let card: Card
     let width: CGFloat
 
+    /// A card with an image and nothing else is a photo, and a photo does not want an empty
+    /// padded gutter under it.
+    private var hasText: Bool {
+        card.title?.isEmpty == false || card.content?.isEmpty == false || !card.tags.isEmpty
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: CardMetrics.spacing) {
-            if card.imageURL != nil {
-                // The image pipeline — downsample, prefetch, ThumbHash — is task §3.2.
-                // Until it lands the tile still reserves the exact space the image will
-                // occupy, so the packing above does not shift when pixels arrive.
-                Rectangle()
-                    .fill(.quaternary)
-                    .frame(height: width * CardMetrics.imageAspect)
-                    .overlay {
-                        Image(systemName: card.kind.symbol)
-                            .font(.title2)
-                            .foregroundStyle(.tertiary)
+        VStack(alignment: .leading, spacing: 0) {
+            // The image bleeds to the card's edges rather than sitting inside the padding.
+            // That is how the thing being saved gets to be the thing you see — and it makes
+            // the column width the image's true width, which is the number the request is
+            // keyed on.
+            if let url = card.imageURL {
+                CardImage(url: url, width: width, kind: card.kind)
+            }
+
+            if hasText {
+                VStack(alignment: .leading, spacing: CardMetrics.spacing) {
+                    if let title = card.title, !title.isEmpty {
+                        Text(title)
+                            .font(.headline)
+                            .lineLimit(Int(CardMetrics.titleLineLimit))
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-            }
 
-            if let title = card.title, !title.isEmpty {
-                Text(title)
-                    .font(.headline)
-                    .lineLimit(Int(CardMetrics.titleLineLimit))
-            }
+                    if let content = card.content, !content.isEmpty {
+                        Text(content)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(Int(CardMetrics.bodyLineLimit))
+                    }
 
-            if let content = card.content, !content.isEmpty {
-                Text(content)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(Int(CardMetrics.bodyLineLimit))
-            }
-
-            if !card.tags.isEmpty {
-                Text(card.tags.map { "#\($0)" }.joined(separator: " "))
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
+                    if !card.tags.isEmpty {
+                        Text(card.tags.map { "#\($0)" }.joined(separator: " "))
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(CardMetrics.padding)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(CardMetrics.padding)
-        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 16))
+        .frame(width: width)
+        .background(.background.secondary)
+        .clipShape(RoundedRectangle(cornerRadius: 16))
         // One element per card: a journey taps the card, not the third label inside it.
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(AccessibilityID.card(card.id))

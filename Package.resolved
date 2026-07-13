@@ -1,5 +1,5 @@
 {
-  "originHash" : "9c1ad3fee8027aacc86512031af2cff13122afed51df79d6b10456d0af8259ff",
+  "originHash" : "a8b984f196529ba70d7f0ed813eaa76e011026a91300565986b5c7c2f4a1d04e",
   "pins" : [
     {
       "identity" : "combine-schedulers",
@@ -8,6 +8,15 @@
       "state" : {
         "revision" : "dcccb979a2183b8df3334237e3dc1ae2b4116a86",
         "version" : "1.2.0"
+      }
+    },
+    {
+      "identity" : "nuke",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/kean/Nuke",
+      "state" : {
+        "revision" : "83e19143355b02e9261edb2323b3e1e93287ebb9",
+        "version" : "12.9.0"
       }
     },
     {

@@ -31,6 +31,10 @@ public struct MyMindAPIClient: Sendable {
     /// one instead of on whichever request happened to land last.
     public var updateTags: @Sendable (_ id: Card.ID, _ tags: [String]) async throws -> Void
 
+    /// A card, sent to another shelf. Three endpoints behind one word, because above this seam
+    /// they are one idea: the card is not where it was.
+    public var move: @Sendable (_ id: Card.ID, _ move: Card.Move) async throws -> Void
+
     /// Fires when the backend rejects our token. The middleware has already cleared it
     /// by the time this arrives — the app's only job is to stop pretending it has a
     /// session. Coalesced to the newest event: a burst of concurrent 401s is still one
@@ -60,6 +64,13 @@ extension MyMindAPIClient: DependencyKey {
                     .map(Card.init)
             },
             updateTags: { try await client.updateTags(id: $0, tags: $1) },
+            move: { id, move in
+                switch move {
+                case .archive: try await client.archive(id: id)
+                case .trash: try await client.trash(id: id)
+                case .restore: try await client.restore(id: id)
+                }
+            },
             unauthorizedEvents: { events }
         )
     }()

@@ -47,6 +47,16 @@ public struct FeedReducer {
         /// a stale complaint about an edit that has since been retried is noise.
         public var tagFailure: Card.ID?
 
+        /// Cards taken off this shelf before the server has agreed to it, and the place each one
+        /// sat. The place is the load-bearing half: a card that fails to archive and reappears at
+        /// the bottom of the feed has been moved twice, and only one of those moves was the
+        /// user's.
+        public var departing: [Card.ID: Departure] = [:]
+
+        /// A move the server refused. The card is already back on the shelf by the time this is
+        /// set; this is the app saying out loud that it put it there.
+        public var moveFailure: MoveFailure?
+
         public var examined: Card? {
             examining.flatMap { cards[id: $0] }
         }
@@ -72,10 +82,27 @@ public struct FeedReducer {
         }
     }
 
+    /// A card in the act of leaving, and where it was standing when it left.
+    public struct Departure: Equatable, Sendable {
+        public var card: Card
+        public var index: Int
+    }
+
+    /// A move the server would not make, and the card it was about — enough to say which card
+    /// came back and what was being attempted when it did.
+    public struct MoveFailure: Equatable, Sendable {
+        public var id: Card.ID
+        public var move: Card.Move
+    }
+
     public enum Action: Equatable {
         case task
         case lifecycleSelected(Card.Lifecycle)
         case pageLoaded(Outcome)
+        /// The user has sent a card to another shelf.
+        case moved(Card.ID, Card.Move)
+        /// What became of that move.
+        case moveSettled(Card.ID, Card.Move, Settlement)
         /// A card was opened, or closed. `nil` closes.
         case examining(Card.ID?)
         /// The tags the user has just said this card should have. The whole set, not a delta.
@@ -101,6 +128,7 @@ public struct FeedReducer {
         case load
         /// Per card, so an edit to one card never cancels an edit to another.
         case tags(Card.ID)
+        case move(Card.ID)
     }
 
     @Dependency(\.myMindAPI) var api
@@ -127,15 +155,67 @@ public struct FeedReducer {
                 state.lifecycle = lifecycle
                 state.cards = []
                 state.status = .loading
+                // The writes stay in flight — a card the user archived is a card they archived,
+                // and walking away from the shelf is not a change of mind. What they leave behind
+                // is the *rollback*: there is no longer a shelf to put the card back onto, so a
+                // refusal that arrives now is news about a place the user is not, and the next
+                // load of that shelf will show them the truth of it.
+                state.departing = [:]
+                state.moveFailure = nil
                 return load(lifecycle)
 
             case let .pageLoaded(.page(cards)):
-                state.cards.append(contentsOf: cards)
+                // A page requested before the user archived a card is still carrying that card.
+                // Appending it would let the walk overrule them — the card would reappear on the
+                // shelf they had just taken it off, having done nothing wrong.
+                state.cards.append(contentsOf: cards.filter { state.departing[$0.id] == nil })
                 state.status = .loaded
                 return .none
 
             case let .pageLoaded(.failed(failure)):
                 state.status = .failed(failure)
+                return .none
+
+            case let .moved(id, move):
+                guard let index = state.cards.index(id: id), let card = state.cards[id: id] else {
+                    return .none
+                }
+
+                // A card you are looking at that is no longer on this shelf is not a card you are
+                // looking at. The detail leaves with the card rather than hanging over the hole
+                // where it was.
+                if state.examining == id { state.examining = nil }
+
+                state.moveFailure = nil
+                state.departing[id] = Departure(card: card, index: index)
+                state.cards.remove(at: index)
+
+                // The card leaves the instant the user says so, because that is the truth they
+                // just made. The request is how the server finds out, not how we do.
+                return .run { [api] send in
+                    try await api.move(id, move)
+                    await send(.moveSettled(id, move, .saved))
+                } catch: { error, send in
+                    guard !MyMindError.isUnauthorized(error) else { return }
+                    await send(.moveSettled(id, move, .refused))
+                }
+                .cancellable(id: CancelID.move(id), cancelInFlight: true)
+
+            case let .moveSettled(id, _, .saved):
+                state.departing[id] = nil
+                return .none
+
+            case let .moveSettled(id, move, .refused):
+                // Nothing to put back — the user has left the shelf the card departed from, and a
+                // refusal about a shelf they are no longer standing on changes nothing they can
+                // see. The card is still on it, which is exactly what the next load will say.
+                guard let departure = state.departing.removeValue(forKey: id) else { return .none }
+
+                // Back where it stood. Pages that landed while the write was in flight can have
+                // grown the shelf past that index, and the end of it is then the closest to where
+                // it was that the shelf still has.
+                state.cards.insert(departure.card, at: min(departure.index, state.cards.count))
+                state.moveFailure = MoveFailure(id: id, move: move)
                 return .none
 
             case let .tagsEdited(id, tags):

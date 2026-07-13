@@ -125,6 +125,42 @@ public struct MyMindClient: Sendable {
             throw MyMindClientError.unexpectedStatus(status)
         }
     }
+
+    /// The three lifecycle writes.
+    ///
+    /// Each answers `{ ok: true }` and carries no card back, which is right: the shelf the card is
+    /// now on is the one the caller just asked for, and asking the server to repeat it would be a
+    /// round trip spent confirming our own sentence.
+    ///
+    /// `restore` clears *both* the archived and the deleted marks — it does not put a card back
+    /// where it came from, it puts it back in the feed. What that costs an undo is the caller's
+    /// problem, and `Card.Lifecycle.homecoming` is where it is paid.
+    ///
+    /// The three switches below are written out rather than folded into one helper: the generated
+    /// `Output` types are three unrelated enums, and the only thing that could unify them is a
+    /// runtime cast with a `default` — which would swallow a case the contract grows instead of
+    /// failing to compile when it does.
+    public func archive(id: String) async throws {
+        switch try await client.postV1CardsByIdArchive(path: .init(id: id)) {
+        case .ok: return
+        case .undocumented(let status, _): throw MyMindClientError.unexpectedStatus(status)
+        }
+    }
+
+    public func restore(id: String) async throws {
+        switch try await client.postV1CardsByIdRestore(path: .init(id: id)) {
+        case .ok: return
+        case .undocumented(let status, _): throw MyMindClientError.unexpectedStatus(status)
+        }
+    }
+
+    /// A soft delete: the card lands in the trash, and `restore` walks it back out.
+    public func trash(id: String) async throws {
+        switch try await client.deleteV1CardsById(path: .init(id: id)) {
+        case .ok: return
+        case .undocumented(let status, _): throw MyMindClientError.unexpectedStatus(status)
+        }
+    }
 }
 
 public enum MyMindClientError: Error, Equatable {

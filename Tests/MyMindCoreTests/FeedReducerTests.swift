@@ -346,4 +346,176 @@ struct FeedReducerTests {
         }
         await store.receive(.pageLoaded(.page([]))) { $0.status = .loaded }
     }
+
+    @Test("an archived card leaves the shelf at once, and the server is told after")
+    func archiveTakesTheCardOffTheShelf() async {
+        let store = TestStore(
+            initialState: FeedReducer.State(cards: [card("a"), card("b")], status: .loaded)
+        ) {
+            FeedReducer()
+        } withDependencies: {
+            $0.myMindAPI.move = { id, move in
+                #expect(id == "a")
+                #expect(move == .archive)
+            }
+        }
+
+        await store.send(.moved("a", .archive)) {
+            $0.cards = [card("b")]
+            // Where it stood, kept for exactly as long as it might be needed.
+            $0.departing = ["a": FeedReducer.Departure(card: card("a"), index: 0)]
+        }
+        await store.receive(.moveSettled("a", .archive, .saved)) {
+            $0.departing = [:]
+        }
+    }
+
+    @Test("a refused move puts the card back where it stood, and says so")
+    func refusedMoveRestoresThePosition() async {
+        let store = TestStore(
+            initialState: FeedReducer.State(
+                cards: [card("a"), card("b"), card("c")],
+                status: .loaded
+            )
+        ) {
+            FeedReducer()
+        } withDependencies: {
+            $0.myMindAPI.move = { _, _ in throw URLError(.networkConnectionLost) }
+        }
+
+        // The card in the middle: an insertion that merely appended would pass a test written
+        // against the first or the last one, and be wrong about every card in between.
+        await store.send(.moved("b", .trash)) {
+            $0.cards = [card("a"), card("c")]
+            $0.departing = ["b": FeedReducer.Departure(card: card("b"), index: 1)]
+        }
+        await store.receive(.moveSettled("b", .trash, .refused)) {
+            $0.cards = [card("a"), card("b"), card("c")]
+            $0.departing = [:]
+            $0.moveFailure = FeedReducer.MoveFailure(id: "b", move: .trash)
+        }
+    }
+
+    @Test("a page still carrying an archived card does not put it back")
+    func aLatePageDoesNotResurrectADepartingCard() async {
+        // A walk that lands while the archive is still in flight. The server answers out of the
+        // corpus it had when it was asked — which still has the card in it — so it answers
+        // honestly, and wrongly. `cards` cannot dedupe this away: the card is not *in* `cards`,
+        // which is the whole point of it having departed.
+        let write = TestClock()
+
+        let store = TestStore(
+            initialState: FeedReducer.State(cards: [card("a"), card("b")], status: .loaded)
+        ) {
+            FeedReducer()
+        } withDependencies: {
+            $0.myMindAPI.cards = { _, _, _ in [card("a"), card("b")] }
+            $0.myMindAPI.move = { _, _ in try await write.sleep(for: .seconds(1)) }
+        }
+
+        await store.send(.moved("a", .archive)) {
+            $0.cards = [card("b")]
+            $0.departing = ["a": FeedReducer.Departure(card: card("a"), index: 0)]
+        }
+
+        // The feed walks again — a re-entered view, and soon a refresh after a capture — while the
+        // server has not yet been told.
+        await store.send(.task)
+        // The page lands and changes nothing: `b` it already had, and `a` is not the walk's to
+        // give back. A shelf that is the same after a page as it was before it is the whole claim.
+        await store.receive(.pageLoaded(.page([card("a"), card("b")])))
+        #expect(
+            store.state.cards == [card("b")],
+            "A page fetched before the write landed put the archived card back on the shelf."
+        )
+
+        await write.advance(by: .seconds(1))
+        await store.receive(.moveSettled("a", .archive, .saved)) { $0.departing = [:] }
+    }
+
+    @Test("a refusal about a shelf the user has left changes nothing")
+    func refusalAfterLeavingTheShelfIsStaleNews() async {
+        let hang = TestClock()
+
+        let store = TestStore(
+            initialState: FeedReducer.State(cards: [card("a")], status: .loaded)
+        ) {
+            FeedReducer()
+        } withDependencies: {
+            $0.myMindAPI.cards = { _, _, _ in [card("z")] }
+            $0.myMindAPI.move = { _, _ in
+                try await hang.sleep(for: .seconds(1))
+                throw URLError(.timedOut)
+            }
+        }
+
+        await store.send(.moved("a", .archive)) {
+            $0.cards = []
+            $0.departing = ["a": FeedReducer.Departure(card: card("a"), index: 0)]
+        }
+
+        await store.send(.lifecycleSelected(.archived)) {
+            $0.lifecycle = .archived
+            $0.cards = []
+            $0.status = .loading
+            // There is no longer a shelf to put the card back onto. The write is still in flight —
+            // walking away is not a change of mind — but its rollback died with the shelf.
+            $0.departing = [:]
+        }
+        await store.receive(.pageLoaded(.page([card("z")]))) {
+            $0.cards = [card("z")]
+            $0.status = .loaded
+        }
+
+        // The refusal, arriving into a room that has moved on. It must not shove an active card
+        // into the archived shelf, and it must not blame the user on a screen the card was never
+        // on: the next load of the feed is where they will learn the card is still there.
+        await hang.advance(by: .seconds(1))
+        await store.receive(.moveSettled("a", .archive, .refused))
+        #expect(
+            store.state.cards == [card("z")],
+            "A refusal reached back into a shelf the user had left and put a card on it."
+        )
+        #expect(store.state.moveFailure == nil, "The user was told off about a shelf they are not on.")
+    }
+
+    @Test("restoring from the trash is the only move that shelf offers")
+    func theTrashOffersOnlyRestore() async {
+        let store = TestStore(
+            initialState: FeedReducer.State(lifecycle: .deleted, cards: [card("a")], status: .loaded)
+        ) {
+            FeedReducer()
+        } withDependencies: {
+            $0.myMindAPI.move = { _, move in #expect(move == .restore) }
+        }
+
+        // The contract has no purge — `DELETE` is what *put* the card here — so the trash cannot
+        // honestly offer to empty itself.
+        #expect(Card.Lifecycle.deleted.moves == [.restore])
+
+        await store.send(.moved("a", .restore)) {
+            $0.cards = []
+            $0.departing = ["a": FeedReducer.Departure(card: card("a"), index: 0)]
+        }
+        await store.receive(.moveSettled("a", .restore, .saved)) { $0.departing = [:] }
+    }
+
+    @Test("a card that leaves the shelf takes its open detail with it")
+    func movingTheOpenCardClosesIt() async {
+        let store = TestStore(
+            initialState: FeedReducer.State(cards: [card("a")], status: .loaded, examining: "a")
+        ) {
+            FeedReducer()
+        } withDependencies: {
+            $0.myMindAPI.move = { _, _ in }
+        }
+
+        await store.send(.moved("a", .archive)) {
+            $0.cards = []
+            // A detail hanging over the hole where its card was is a screen about nothing.
+            $0.examining = nil
+            $0.departing = ["a": FeedReducer.Departure(card: card("a"), index: 0)]
+        }
+        await store.receive(.moveSettled("a", .archive, .saved)) { $0.departing = [:] }
+    }
 }

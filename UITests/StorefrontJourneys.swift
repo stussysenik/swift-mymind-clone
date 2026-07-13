@@ -126,6 +126,65 @@ final class StorefrontJourneys: XCTestCase {
         )
     }
 
+    /// A card archived from the shelf it was on, found on the shelf it was sent to, and put back.
+    ///
+    /// This is the spec's scenario walked end to end — and the restore at the finish is not a
+    /// courtesy to the next run, it is half of what is being proven. The card leaving the grid
+    /// proves nothing on its own: optimism takes it off screen whether or not a byte ever left the
+    /// device. What proves it is the backend, asked independently, agreeing the card has moved.
+    func testArchivingACardAndRestoringIt() async throws {
+        let active = try await Fixture.cards(on: "active")
+        let card = try XCTUnwrap(active.first, "Nothing is seeded; run Scripts/seed-test-data.sh.")
+
+        let app = XCUIApplication.launchedOnStorefront()
+        XCTAssertTrue(app.element(AccessibilityID.feedGrid).waitForExistence(timeout: 15))
+
+        // A masonry tile is not a list row, so its moves are where the platform keeps a grid
+        // cell's actions: behind a long press.
+        let tile = app.element(AccessibilityID.card(card.id))
+        XCTAssertTrue(tile.waitForExistence(timeout: 10))
+        tile.press(forDuration: 1)
+        app.element(AccessibilityID.move(card.id, .archive)).tap()
+
+        XCTAssertTrue(
+            tile.waitForNonExistence(timeout: 10),
+            "The archived card is still sitting in the feed it was archived out of."
+        )
+        XCTAssertFalse(
+            app.element(AccessibilityID.moveFailure).exists,
+            "The server refused the archive; the card has been put back."
+        )
+        try await assertBackendEventually(
+            keeps: card.id,
+            on: "archived",
+            "The card is off the feed but the backend still calls it active — the move was never made."
+        )
+
+        // And it is really there, on the shelf it was sent to — read out of the backend a second
+        // time, by the app itself.
+        app.element(AccessibilityID.shelfMenu).tap()
+        app.element(AccessibilityID.shelf(.archived)).tap()
+
+        let archived = app.element(AccessibilityID.card(card.id))
+        XCTAssertTrue(
+            archived.waitForExistence(timeout: 10),
+            "The card the backend says is archived is not on the archived shelf."
+        )
+
+        archived.press(forDuration: 1)
+        app.element(AccessibilityID.move(card.id, .restore)).tap()
+
+        XCTAssertTrue(
+            archived.waitForNonExistence(timeout: 10),
+            "The restored card is still sitting on the archive it was restored out of."
+        )
+        try await assertBackendEventually(
+            keeps: card.id,
+            on: "active",
+            "The card left the archive on screen but the backend still holds it there."
+        )
+    }
+
     /// The backend, asked independently, and given a moment: the write is optimistic, so the app
     /// is ahead of the server by design and a first read can honestly be too early.
     private func assertBackendEventually(
@@ -137,6 +196,21 @@ final class StorefrontJourneys: XCTestCase {
         for _ in 0..<deadline {
             let cards = try await Fixture.cards(on: "active")
             if cards.first(where: { $0.id == id })?.tags.contains(tag) == true { return }
+            try await Task.sleep(for: .seconds(1))
+        }
+        XCTFail(message)
+    }
+
+    /// The same question asked of a shelf: does the backend now keep this card here?
+    private func assertBackendEventually(
+        keeps id: String,
+        on shelf: String,
+        _ message: String,
+        deadline: Int = 10
+    ) async throws {
+        for _ in 0..<deadline {
+            let cards = try await Fixture.cards(on: shelf)
+            if cards.contains(where: { $0.id == id }) { return }
             try await Task.sleep(for: .seconds(1))
         }
         XCTFail(message)

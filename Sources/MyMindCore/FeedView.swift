@@ -88,6 +88,15 @@ struct FeedView: View {
                     .padding(.horizontal, CardMetrics.gutter)
             }
 
+            // The card is already back in the grid below by the time this is read. The banner is
+            // the app admitting the optimism was wrong, rather than letting the card reappear
+            // with no explanation for why it ever left.
+            if let refused = store.moveFailure {
+                Banner(text: refused.move.failure)
+                    .accessibilityIdentifier(AccessibilityID.moveFailure)
+                    .padding(.horizontal, CardMetrics.gutter)
+            }
+
             // Before the first layout pass there is no width to pack against, and an image
             // requested at zero pixels is a decode we would have to throw away — and a
             // poisoned cache key besides.
@@ -111,9 +120,15 @@ struct FeedView: View {
                             // Identified by the backend's id, so a tile that gains a tag
                             // re-evaluates alone and its neighbours do not.
                             ForEach(Array(column.enumerated()), id: \.element.id) { position, card in
-                                CardTile(card: card, width: columnWidth) {
-                                    store.send(.examining(card.id))
-                                }
+                                CardTile(
+                                    card: card,
+                                    width: columnWidth,
+                                    // Which moves this shelf offers is the shelf's to say, not the
+                                    // tile's — the tile only shows what it is handed.
+                                    moves: store.lifecycle.moves,
+                                    open: { store.send(.examining(card.id)) },
+                                    move: { store.send(.moved(card.id, $0)) }
+                                )
                                 // Where the card will grow from. Registered on the tile itself,
                                 // so what opens is visibly the thing that was touched.
                                 .matchedTransitionSource(id: card.id, in: cards)
@@ -174,7 +189,9 @@ struct FeedView: View {
 private struct CardTile: View {
     let card: Card
     let width: CGFloat
+    let moves: [Card.Move]
     let open: () -> Void
+    let move: (Card.Move) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
@@ -185,6 +202,13 @@ private struct CardTile: View {
             .buttonStyle(CardPress(reduceMotion: reduceMotion))
             .focusable()
             .focused($focused)
+            // A masonry tile is not a list row: it has no row to slide out of, and `.swipeActions`
+            // exists only inside a `List`. The context menu is what the platform gives a *grid*
+            // cell — the same long-press Photos and Files answer to — and it costs nothing to
+            // VoiceOver, which reads it as the card's available actions (design D14).
+            .contextMenu {
+                MoveButtons(card: card.id, moves: moves, move: move)
+            }
             // Hover, on the devices that have a pointer. The card lifts — it says *this one*,
             // and it says it before you commit to touching it.
             .onHover { hovering = $0 }
@@ -244,6 +268,28 @@ private struct CardTile: View {
         .background(.background.secondary)
         .clipShape(RoundedRectangle(cornerRadius: CardMetrics.corner))
         .contentShape(RoundedRectangle(cornerRadius: CardMetrics.corner))
+    }
+}
+
+/// The moves a shelf offers a card.
+///
+/// The tile's context menu and the open card's menu are the same offer made in two places — the
+/// card is the surface (D12), and a card you are holding open should not be harder to archive than
+/// one you are merely looking at — so they are one view, and neither of them knows the rules.
+struct MoveButtons: View {
+    let card: Card.ID
+    let moves: [Card.Move]
+    let move: (Card.Move) -> Void
+
+    var body: some View {
+        ForEach(moves, id: \.self) { offered in
+            Button(role: offered.role) {
+                move(offered)
+            } label: {
+                Label(offered.title, systemImage: offered.symbol)
+            }
+            .accessibilityIdentifier(AccessibilityID.move(card, offered))
+        }
     }
 }
 
@@ -310,6 +356,45 @@ extension Card.Kind {
         case .social: "bubble.left.and.bubble.right"
         case .movie: "film"
         case .audio: "waveform"
+        }
+    }
+}
+
+extension Card.Move {
+    var title: String {
+        switch self {
+        case .archive: "Archive"
+        // Not "Delete": the card is going to a shelf the user can walk back to, and the word has
+        // to mean what the backend actually does.
+        case .trash: "Move to Trash"
+        case .restore: "Restore"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .archive: "archivebox"
+        case .trash: "trash"
+        case .restore: "arrow.uturn.backward"
+        }
+    }
+
+    /// Only the trash is destructive, and even that one is soft — but it is the move that a
+    /// mis-tap would most regret, so it is the one the system paints in red.
+    var role: ButtonRole? {
+        switch self {
+        case .trash: .destructive
+        case .archive, .restore: nil
+        }
+    }
+
+    /// What the app says when the server would not do it. Named after the move, because "something
+    /// went wrong" tells the user nothing about what they still have.
+    var failure: String {
+        switch self {
+        case .archive: "Couldn't archive that card. It's still here."
+        case .trash: "Couldn't move that card to the trash. It's still here."
+        case .restore: "Couldn't restore that card. It hasn't moved."
         }
     }
 }

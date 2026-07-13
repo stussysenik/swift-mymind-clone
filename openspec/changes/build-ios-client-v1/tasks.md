@@ -37,7 +37,16 @@ are implemented first; this change consumes them.
       picture (D12) — so a text-only card is openable, and the medium opens from within the card
       it belongs to. Journeys: a tag typed on screen is read back from the backend independently;
       the medium opens into the viewer and closes back onto the card.
-- [ ] 3.4 Archive/restore/delete swipe actions; Archived and Trash views
+- [x] 3.4 Archive/restore/delete actions; Archived and Trash views. The shelves themselves landed
+      with 3.1 (`view` filter + shelf menu); this is the *moves*. A masonry tile is not a list row,
+      so `.swipeActions` (List-only) is a context menu on the tile plus the open card's own menu —
+      design D14. The card leaves the shelf on the user's word and the toast speaks on the
+      server's; undo is the shelf's homecoming, not the move's inverse — design D15.
+- [ ] 3.4a Follow-up, backend: no purge. `DELETE` is a *soft* delete — it is what puts a card in
+      the trash — so the contract offers no way to empty it, and the Trash view honestly offers
+      only restore. A `DELETE /v1/cards/:id/purge` (or a `?permanent` flag) is the contract change
+      that would let the trash be a trash. Out of scope for this client change; recorded so the
+      gap is not mistaken for an oversight.
 
 ## 4. Capture (verify: URL save shows enriching → enriched in place, no refresh)
 - [ ] 4.1 Capture reducer: optimistic insert, POST, failure rollback with input preserved

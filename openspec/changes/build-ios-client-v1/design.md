@@ -133,3 +133,47 @@ What remains genuinely unknowable: a cancelled request may already have landed
 server-side, leaving the anchor one step staler than the truth. That self-corrects on
 the next load of the shelf, and no amount of client-side bookkeeping can do better
 without a re-read the contract does not make worth its round trip.
+
+## D14. A masonry tile is not a list row
+The spec asks for archive/restore/delete by "swipe/context actions", and SwiftUI's
+`.swipeActions` exists **only inside a `List`**. The feed is two `LazyVStack`s, because
+a masonry wall is the whole point of it (§3.1) — so there is no row to slide, and a tile
+sliding sideways in a two-column wall slides over its neighbour.
+
+The moves therefore live in a **context menu** on the tile — the long press Photos and
+Files answer to, which is what the platform gives a *grid* cell — and in the open card's
+own menu, because the card is the surface (D12) and a card you are holding should not be
+harder to archive than one you are merely looking at. Both are the same view over the
+same `Lifecycle.moves`, so neither surface knows the rules. VoiceOver reads a context
+menu as the card's available actions, so the affordance costs nothing to get right.
+
+Which moves a shelf offers is data on the shelf, not a switch in a view:
+active offers archive and trash, archived offers restore and trash, and **the trash
+offers only restore** — the contract has no purge, `DELETE` is what *puts* a card there,
+so "delete forever" is a promise this client cannot keep. Recorded as task 3.4a rather
+than faked.
+
+## D15. A card leaves on the user's word; the shelf says so on the server's
+A move is optimistic in the half that is the user's truth and honest in the half that is
+the server's:
+
+1. **The card leaves the shelf the instant they say so**, and the app remembers *where it
+   stood*. A refusal puts it back at that index — a card that fails to archive and
+   reappears at the bottom of the feed has been moved twice, and only one of those moves
+   was the user's.
+2. **The "Archived · Undo" toast appears only once the server has agreed.** It is a claim
+   about what the server now holds, and offering to undo a write that may never have
+   happened is the exact incoherence D13 was written about — undoing an in-flight write
+   would mean cancelling it, and cancellation is a request to stop, not a guarantee of
+   silence.
+3. **Undo is not the inverse of the move; it is the shelf's homecoming.** `restore` clears
+   *both* the archived and deleted marks, so it does not put a card back where it came
+   from — it puts it in the feed. Returning a card to the archive therefore takes two
+   words (`restore`, then `archive`), and the shelf is what knows which words those are.
+   The move that was made does not come into it.
+
+Two guards keep the departure honest against the page walk and the shelf switcher:
+a page still carrying a card the user has already archived does not put it back (the walk
+does not get to overrule them), and a refusal that arrives after they have left the shelf
+changes nothing — there is no longer a shelf to put the card back onto, and the next load
+of that shelf is where they will learn the card is still on it.

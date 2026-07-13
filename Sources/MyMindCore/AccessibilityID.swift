@@ -43,4 +43,15 @@ public enum AccessibilityID {
     public static func shelf(_ lifecycle: Card.Lifecycle) -> String {
         "feed.shelf.\(lifecycle.rawValue)"
     }
+
+    /// A move offered on a card — in the tile's context menu, and in the open card's own menu.
+    /// Addressed by card *and* move, so a journey archives the card it seeded rather than
+    /// whichever button the tree happened to hand it.
+    public static func move(_ id: String, _ move: Card.Move) -> String {
+        "card.move.\(move.rawValue).\(id)"
+    }
+    /// The open card's menu of moves.
+    public static let moveMenu = "card.detail.move.menu"
+    /// Shown only when the server refused a move. The card is back on the shelf; this says why.
+    public static let moveFailure = "feed.move.failure"
 }

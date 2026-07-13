@@ -49,7 +49,10 @@ struct CardDetail: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(CardMetrics.detailPadding)
             }
-            .toolbar { closeButton }
+            .toolbar {
+                moveMenu
+                closeButton
+            }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .accessibilityIdentifier(AccessibilityID.cardDetail)
@@ -151,6 +154,24 @@ struct CardDetail: View {
             refused: store.tagFailure == card.id
         ) { tags in
             store.send(.tagsEdited(card.id, tags))
+        }
+    }
+
+    /// The same moves the tile offers, offered to the card you are actually holding. Sending one
+    /// closes this screen — the reducer takes the card off the shelf, and a detail over a card
+    /// that is no longer there has nothing left to be about.
+    @ToolbarContentBuilder
+    private var moveMenu: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            Menu {
+                MoveButtons(card: card.id, moves: store.lifecycle.moves) { move in
+                    store.send(.moved(card.id, move))
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+            }
+            .accessibilityLabel("Move this card")
+            .accessibilityIdentifier(AccessibilityID.moveMenu)
         }
     }
 

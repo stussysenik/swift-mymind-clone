@@ -57,6 +57,16 @@ public struct Card: Equatable, Identifiable, Sendable {
 }
 
 extension Card {
+    /// A card, sent to another shelf.
+    ///
+    /// The contract's three lifecycle writes, in the user's words rather than the wire's. `DELETE`
+    /// is a *soft* delete — it puts the card in the trash, where it can be walked back out of — so
+    /// `trash` is the only honest name for it. Calling it `delete` would promise a finality the
+    /// backend does not deliver.
+    public enum Move: String, Equatable, Sendable, CaseIterable {
+        case archive, trash, restore
+    }
+
     /// Whether the card has anything to say beyond its media. A card that is only a photograph
     /// gets no text block, no padding, and no empty gutter under the picture — it is the
     /// picture. Asked by the layout and by the tile, so it lives on the card and is answered
@@ -117,6 +127,20 @@ extension Card.Lifecycle {
         case .active: .active
         case .archived: .archived
         case .deleted: .deleted
+        }
+    }
+
+    /// Where a card on this shelf can go. Data rather than a switch inside a menu, so the
+    /// tile and the open card offer the same moves without either of them knowing the rules.
+    ///
+    /// The trash offers only restore, because the contract has no purge — `DELETE` is what *puts*
+    /// a card here. A "delete forever" would be a promise this client cannot keep, so it is not
+    /// offered; the gap is recorded as task 3.4a rather than papered over.
+    public var moves: [Card.Move] {
+        switch self {
+        case .active: [.archive, .trash]
+        case .archived: [.restore, .trash]
+        case .deleted: [.restore]
         }
     }
 

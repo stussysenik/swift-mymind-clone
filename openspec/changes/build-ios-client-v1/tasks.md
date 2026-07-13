@@ -1,0 +1,60 @@
+# Tasks
+
+Prerequisite: `consume-mymind-api` tasks 1–2 (generated client, JWT auth plumbing)
+are implemented first; this change consumes them.
+
+## 1. App skeleton (verify: builds + first TestStore green)
+- [ ] 1.1 Xcode project: iOS 18.0 target, Swift 6 strict concurrency, TCA + swift-openapi deps (dependency budget: TCA, openapi-generator/runtime, Nuke — nothing else)
+- [ ] 1.2 Root `AppReducer` with session state machine (unauthenticated / authenticated); `@Dependency` wrapper around the generated client
+- [ ] 1.3 CI: `xcodebuild test` via flowdeck, zero warnings gate
+
+## 2. Auth flow (verify: TestStore + live sign-in against local mymind-api)
+- [ ] 2.1 Sign-in/sign-up reducer + screens; distinct wrong-credentials / unreachable / in-flight states
+- [ ] 2.2 Cold-launch session restore; 401 → token clear → re-auth path (TestStore exhaustive)
+
+## 3. Card feed (verify: full ~3k corpus scrolls within hitch budget)
+- [ ] 3.1 Masonry grid (lazy, stable identities) over `GET /v1/cards` with view/type/tag filters
+- [ ] 3.2 Image pipeline: Nuke downsample-to-cell, prefetch + cancel, gradient shimmer placeholder; ThumbHash compute-and-cache on first decode
+- [ ] 3.3 Card detail with zoom transition, inline tag edit (optimistic PATCH + rollback)
+- [ ] 3.4 Archive/restore/delete swipe actions; Archived and Trash views
+
+## 4. Capture (verify: URL save shows enriching → enriched in place, no refresh)
+- [ ] 4.1 Capture reducer: optimistic insert, POST, failure rollback with input preserved
+- [ ] 4.2 Enrichment polling effect updating the card in place; `failed` state indicator
+
+## 5. Search (verify: TestStore proves cancellation ordering)
+- [ ] 5.1 Debounced search-as-you-type over `GET /v1/search` with in-flight cancellation
+- [ ] 5.2 Designed empty / no-results states
+
+## 6. Graph (verify: simulation unit tests + 60fps interaction on device)
+- [ ] 6.1 Pure simulation step `(GraphState, dt) -> GraphState` with determinism + convergence tests
+- [ ] 6.2 `Canvas`/`TimelineView` renderer over `GET /v1/graph`; pan/zoom/drag; node → card detail
+
+## 7. Intelligence surface (verify: live weave + similar against backend)
+- [ ] 7.1 Multi-select → `POST /v1/weave` flow; honest 502 failure state with retry
+- [ ] 7.2 Similar-cards section in detail via `GET /v1/cards/:id/similar`
+
+## 8. Craft pass (verify: design review against 60fps.design mymind captures)
+- [ ] 8.1 Interruptible spring audit: every transition redirectable mid-flight, gesture velocity fed in
+- [ ] 8.2 Mesh-gradient enrichment shimmer + one hero `colorEffect`/`layerEffect` surface
+
+## 9. Theming (verify: author a theme, force-quit, relaunch — every surface holds it)
+- [ ] 9.1 `Theme` value type over semantic color roles (background, surface, accent,
+      text primary/secondary, per-card-type accents); resolved at the root, read via
+      the SwiftUI environment — no view owns a color
+- [ ] 9.2 Theme editor: `ColorPicker` per role (with opacity) + exact hex entry;
+      create / rename / duplicate-a-preset / delete; persisted across launches
+- [ ] 9.3 Feed the craft layer from theme roles: `MeshGradient` control colors and
+      shader uniforms read the active accent — no hardcoded palette left behind
+- [ ] 9.4 Contrast guard: measure WCAG ratio on text-on-surface role pairs, warn below
+      AA (4.5:1) in the editor; one-tap reset to default theme
+
+## 10. Performance gate (verify: recorded numbers in repo within budget)
+- [ ] 10.1 MetricKit subscriber (launch, hitch ratio) + documented Instruments procedure with baselines
+- [ ] 10.2 `XCTOSSignpostMetric.scrollDecelerationMetric` regression test on the feed fixture
+- [ ] 10.3 Measure on physical device (release): launch ≤400 ms, hitch <5 ms/s, zero hangs >250 ms — record device + numbers
+
+## 11. Verify change
+- [ ] 11.1 Smoke on device: sign in → capture URL → watch enrichment → search → graph → weave → archive/restore
+- [ ] 11.2 Confirm no inference keys/provider calls in binary or repo
+- [ ] 11.3 `openspec validate build-ios-client-v1 --strict` and archive readiness review

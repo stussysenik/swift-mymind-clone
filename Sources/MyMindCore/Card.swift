@@ -57,6 +57,16 @@ public struct Card: Equatable, Identifiable, Sendable {
 }
 
 extension Card {
+    /// Whether the card has anything to say beyond its media. A card that is only a photograph
+    /// gets no text block, no padding, and no empty gutter under the picture — it is the
+    /// picture. Asked by the layout and by the tile, so it lives on the card and is answered
+    /// once.
+    public var hasText: Bool {
+        title?.isEmpty == false || content?.isEmpty == false || !tags.isEmpty
+    }
+}
+
+extension Card {
     /// Wire → domain. Nothing here can fail the card out of existence: a saved card that
     /// vanished because one field surprised us would be a worse bug than any field we
     /// render conservatively.

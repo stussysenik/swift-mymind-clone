@@ -3,10 +3,19 @@ import Foundation
 /// The numbers `CardTile` lays itself out with, in one place, because `Masonry` has to
 /// predict that layout to pack it and two copies of these would drift apart silently.
 enum CardMetrics {
-    static let imageAspect = 0.75
+    /// The shape a tile reserves for media it has never seen. The only guess in the feed: the
+    /// contract carries no image dimensions, so the first sight of a card is the first chance
+    /// to know its true shape — after which `MediaMemory` knows it, on this launch and every
+    /// one after, and nothing about that card is guessed again.
+    static let unknownAspect = 0.75
     static let padding = 12.0
     static let spacing = 8.0
     static let gutter = 12.0
+
+    /// The card's shape. The fill, the clip, the focus ring and the hit area all draw the same
+    /// rounded rectangle — a focus ring that doesn't fit the thing it is focusing is worse than
+    /// no ring at all.
+    static let corner = 16.0
 
     static let titleLine = 22.0
     static let titleCharacter = 9.0
@@ -27,7 +36,16 @@ enum CardMetrics {
 /// without the grid reshuffling under the user's thumb. And it is *deterministic* — ties
 /// break leftward, so the same corpus always packs the same way.
 enum Masonry {
-    static func columns(_ cards: some Sequence<Card>, count: Int, width: Double) -> [[Card]] {
+    /// `aspect` is how the caller answers "how tall is this card's media, really?" — which the
+    /// contract cannot answer and only `MediaMemory` can. It is a parameter rather than a
+    /// lookup so that the packing stays a pure function of its inputs, and so these tests stay
+    /// the cheapest in the repo.
+    static func columns(
+        _ cards: some Sequence<Card>,
+        count: Int,
+        width: Double,
+        aspect: (Card) -> Double = { _ in CardMetrics.unknownAspect }
+    ) -> [[Card]] {
         guard count > 0 else { return [] }
 
         var columns = [[Card]](repeating: [], count: count)
@@ -38,22 +56,37 @@ enum Masonry {
             // whole tie-break, and it is why the layout is reproducible.
             guard let shortest = heights.indices.min(by: { heights[$0] < heights[$1] }) else { continue }
             columns[shortest].append(card)
-            heights[shortest] += estimatedHeight(of: card, width: width)
+            heights[shortest] += estimatedHeight(of: card, width: width, aspect: aspect(card))
         }
 
         return columns
     }
 
-    /// What `CardTile` will roughly come out to. An estimate on purpose: the true height
-    /// is whatever the text engine decides, and asking it would mean laying out every card
-    /// twice. A wrong guess costs column balance — never correctness, and never a card's
-    /// position, which is fixed the moment it is packed.
-    static func estimatedHeight(of card: Card, width: Double) -> Double {
-        var height = CardMetrics.padding * 2
+    /// What `CardTile` will roughly come out to. An estimate on purpose for the *text*: the
+    /// true height of a paragraph is whatever the text engine decides, and asking it would mean
+    /// laying out every card twice. A wrong guess costs column balance — never correctness, and
+    /// never a card's position, which is fixed the moment it is packed.
+    ///
+    /// The media half is not an estimate once we have seen the media: it is the shape the
+    /// original really is, which is the shape the tile really renders.
+    static func estimatedHeight(
+        of card: Card,
+        width: Double,
+        aspect: Double = CardMetrics.unknownAspect
+    ) -> Double {
+        var height = 0.0
 
         if card.imageURL != nil {
-            height += width * CardMetrics.imageAspect + CardMetrics.spacing
+            // The media bleeds to the card's edges, so it pays no padding — it is the card.
+            height += width * aspect
         }
+
+        // Only the text block is padded, and only when there is text: a card that is nothing
+        // but a photograph is nothing but a photograph.
+        if card.hasText {
+            height += CardMetrics.padding * 2
+        }
+
         if let title = card.title, !title.isEmpty {
             height += CardMetrics.titleLine * lines(
                 title,
@@ -74,7 +107,10 @@ enum Masonry {
             height += CardMetrics.tagRow
         }
 
-        return height
+        // A tile is never nothing. A card with neither media nor a word in it still draws as a
+        // card, and a zero here would pack every such card into the same column — which is
+        // exactly what a column-balancing function must never do.
+        return max(height, CardMetrics.padding * 2)
     }
 
     private static func lines(

@@ -1,43 +1,61 @@
+import Nuke
 import NukeUI
 import SwiftUI
 
-/// A card's image, at exactly the size the tile shows it.
+/// A card's media, in the shape the media actually is.
 ///
-/// The height is reserved from the column width and never from the image, because the
-/// contract does not tell us the image's dimensions — so we cannot know its aspect until
-/// the bytes land. Sizing the tile to the pixels *after* they arrive would reflow the
-/// column and shove every card below it down the screen, which is precisely the promise
-/// `Masonry` makes and keeps. The image fills that reserved box and is cropped: a card
-/// that shifts under your thumb is a worse lie than a photo with its edges trimmed.
+/// The contract carries no dimensions, so the first sight of a card is the first chance to
+/// learn its true shape. `MediaMemory` learns it there and keeps it, which is what lets every
+/// later render — this launch and every one after — lay the card out correctly *before* a byte
+/// of it is drawn. Only a card we have genuinely never seen is ever a guess, and it corrects
+/// itself once, quietly, in the one place a correction is honest: the first time.
+///
+/// Nothing is cropped. What the tile shows is the media's real proportions, because on a wall
+/// of saved things the proportions are part of the thing.
 struct CardImage: View {
+    let card: Card
     let url: URL
     let width: CGFloat
-    /// Shown when the image cannot be had. A card is still a card without its picture.
-    let kind: Card.Kind
 
     @Environment(\.displayScale) private var scale
+    @Environment(MediaMemory.self) private var memory
+
+    private var brief: MediaBrief? { memory[card.id] }
 
     var body: some View {
         LazyImage(request: CardImageRequest.make(url, width: width, scale: scale)) { state in
             if let image = state.image {
                 image.resizable().scaledToFill()
             } else if state.error != nil {
-                // A shimmer that never ends is a lie: it says *loading* about something that
-                // has already failed. The web rots, and a saved card outlives the image it
-                // was saved with — so this is a state the feed will really be in, and it
-                // says the true thing instead.
-                Missing(kind: kind)
+                // A shimmer that never ends is a lie: it says *loading* about something already
+                // dead. Links rot, and a card outlives the picture it was saved with.
+                Missing(kind: card.kind)
+            } else if let thumbnail = brief?.image {
+                // We have seen this before, so we do not show a grey box: we show what it looked
+                // like, blurred, until it looks like itself again.
+                Image(decorative: thumbnail, scale: 1)
+                    .resizable()
+                    .scaledToFill()
+                    .blur(radius: 12, opaque: true)
+                    .transition(.opacity)
             } else {
                 Shimmer(width: width)
             }
         }
         .pipeline(.mymind)
-        .frame(width: width, height: width * CardMetrics.imageAspect)
+        .onCompletion { result in
+            guard let response = try? result.get(), let bitmap = bitmap(of: response.image) else { return }
+            memory.remember(card.id, image: bitmap)
+        }
+        // Fade rather than snap: the blur *becomes* the photograph, and a hard cut there reads
+        // as a flicker on a wall where a dozen of these resolve at once.
+        .animation(.easeOut(duration: 0.25), value: brief)
+        .frame(width: width, height: width * memory.aspect(of: card))
         .clipped()
     }
 }
 
-/// The image is gone, and the card is still here.
+/// The media is gone, and the card is still here.
 private struct Missing: View {
     let kind: Card.Kind
 
@@ -52,12 +70,11 @@ private struct Missing: View {
     }
 }
 
-/// What the tile shows while the pixels are in flight.
+/// What a card shows the very first time, having never seen its media.
 ///
-/// A sweep across the placeholder rather than a static grey block: it says *loading*, where
-/// grey says *empty*, and the difference is the whole reason the feed doesn't read as broken
-/// on a slow connection. It is honest about which of those two it is, and it stops the
-/// moment there is something real to show.
+/// A sweep rather than a static grey block: it says *loading*, where grey says *empty*, and the
+/// difference is the whole reason a slow connection doesn't read as a broken app. A card only
+/// ever sees this once — after that there is a thumbnail to show instead.
 struct Shimmer: View {
     let width: CGFloat
 
@@ -87,4 +104,14 @@ struct Shimmer: View {
                 }
             }
     }
+}
+
+/// Nuke hands back the platform's image type; the memory keeps `CGImage`, the one currency both
+/// platforms and ImageIO agree on.
+func bitmap(of image: PlatformImage) -> CGImage? {
+    #if canImport(UIKit)
+        image.cgImage
+    #else
+        image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+    #endif
 }

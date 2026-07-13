@@ -62,11 +62,46 @@ WWDC26 322, Inferno (twostraws).
   `XCTOSSignpostMetric.scrollDecelerationMetric`.
 - Images: downsample-to-cell-size before decode, memory+disk cache, prefetch
   with cancel-on-scroll-away (Nuke sanctioned as the one image dependency);
-  placeholder = card-colored gradient shimmer, upgraded to on-device-computed
-  ThumbHash cached after first decode (backend sends no hash; computing on
-  first load keeps this client-only).
+  placeholder = gradient shimmer on first sight, remembered thumbnail thereafter
+  (see D9).
 
 ## D8. Scope guards
 ~3k-card personal corpus; no pagination heroics beyond what `/v1/cards` offers.
 Single dependency budget: TCA, swift-openapi-generator/runtime, Nuke. Anything
 else must displace one of these in review.
+
+## D9. Media memory, not ThumbHash (supersedes the ThumbHash line in D7)
+ThumbHash exists to be tiny **over the wire**: 25 bytes a server sends so a
+client can paint a blur before the media downloads. Our contract has no such
+field — `Card` carries `image_url` and nothing else — so a hash would have to be
+computed here, from media we have by then already downloaded in full. Its
+compactness, the entire reason it exists, buys nothing that a small cached
+thumbnail does not; what it would cost is ~250 lines of hand-rolled DCT.
+
+So the client keeps a **media memory** instead: on first decode, per card, the
+media's true aspect and a ≤32px thumbnail, persisted in Caches (regenerable, so
+the OS may reclaim it). Built on ImageIO — no new dependency, no new math.
+
+This is not a downgrade of the ThumbHash idea; it is the same idea sized to what
+this app can actually know. The aspect is the half that matters most, and
+ThumbHash never carried it at all. The correct home for a *transmitted* hash is
+the backend's enrichment step, where one computation serves every client before
+the first byte of media — a contract change, deliberately out of scope here and
+recorded as the follow-up.
+
+## D10. Media fidelity over layout uniformity
+This is a data project with a rendering surface, and the media *is* the data.
+Media renders at the original's aspect ratio, never cropped to a uniform tile —
+the proportions of a saved thing are part of the thing. The layout consequence
+(the feed cannot know a card's height until it has seen the media once) is paid
+for by D9's memory rather than avoided by cropping: guess once, correct once,
+never guess that card again.
+
+## D11. Interaction is the product surface
+The Redwood/Next.js version of this product carried **visual indicative trails** —
+hover, focus and active affordances that show what is interactive and where you
+are — and the native app owes the same, adapted to touch, pointer and keyboard.
+Per-medium zoom with total visual observability (pinch/pan to real resolution,
+zoom navigation transition from the very tile touched, interruptible
+drag-to-dismiss with velocity handed in) is a **requirement**, not a polish pass
+deferred to §8. See `specs/media/spec.md`.

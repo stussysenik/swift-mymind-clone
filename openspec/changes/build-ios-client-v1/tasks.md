@@ -16,8 +16,22 @@ are implemented first; this change consumes them.
 - [x] 3.1 Masonry grid (lazy, stable identities) over `GET /v1/cards` with view/type/tag filters
       — view (feed/archived/trash) lands here. Type and tag filters wait for a surface that
       drives them (tag chips in §3.3, type in §5) rather than shipping dead parameters.
-- [ ] 3.2 Image pipeline: Nuke downsample-to-cell, prefetch + cancel, gradient shimmer placeholder; ThumbHash compute-and-cache on first decode
-- [ ] 3.3 Card detail with zoom transition, inline tag edit (optimistic PATCH + rollback)
+- [x] 3.2 Image pipeline: Nuke downsample-to-cell (decode-time thumbnail), prefetch + cancel,
+      gradient shimmer placeholder, honest placeholder for rotted media
+- [x] 3.2a Media memory: per-card true aspect + ≤32px thumbnail, learned on first decode and
+      persisted — replaces the ThumbHash sub-task (design D9: a hash computed *after* we hold the
+      full image buys nothing a cached thumbnail doesn't; the aspect, which ThumbHash never
+      carried, is the half that matters). Media renders at its original aspect, never cropped (D10).
+- [ ] 3.2b Follow-up, backend: emit a media hash + dimensions at enrichment so a client can paint
+      a blur *before the first byte* and lay out media it has never seen. Contract change to
+      mymind-api — out of scope for this client change, recorded so it is not forgotten.
+- [ ] 3.3 Media viewer: zoom navigation transition from the tapped tile (`.matchedTransitionSource`),
+      pinch/pan to real resolution, double-tap zoom, interruptible drag-to-dismiss with velocity
+      handed in (spec: media / total visual observability)
+- [ ] 3.3a Visual indicative trails: pressed (scale + haptic, tracking the touch), hover (pointer
+      devices), focus ring on the card's own geometry — the affordance trail carried over from the
+      Redwood/Next.js surface (design D11)
+- [ ] 3.3b Card detail: full content, url, type metadata, inline tag edit (optimistic PATCH + rollback)
 - [ ] 3.4 Archive/restore/delete swipe actions; Archived and Trash views
 
 ## 4. Capture (verify: URL save shows enriching → enriched in place, no refresh)

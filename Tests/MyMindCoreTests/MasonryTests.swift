@@ -56,4 +56,25 @@ struct MasonryTests {
     func emptyCorpus() {
         #expect(Masonry.columns([Card](), count: 2, width: 180) == [[], []])
     }
+
+    @Test("a card is packed against its media's real shape, not a guessed one")
+    func packsAgainstTheRememberedShape() {
+        let tall = image("tall")
+        let wide = image("wide")
+
+        // The same two cards, packed once with what the memory knows and once without it. A
+        // panorama is not as tall as a portrait, and a layout that packs them as if they were
+        // is a layout that has not looked at the media.
+        let remembered = Masonry.estimatedHeight(of: tall, width: 200, aspect: 1.5)
+        let panorama = Masonry.estimatedHeight(of: wide, width: 200, aspect: 0.5)
+
+        #expect(remembered == 300)
+        #expect(panorama == 100)
+
+        // And the packing uses it: `wide` is short enough that the second column takes both of
+        // the cards that follow it, which is only true if the shapes are the real ones.
+        let packed = Masonry.columns([tall, wide], count: 2, width: 200) { $0.id == "tall" ? 1.5 : 0.5 }
+        #expect(packed.map { $0.map(\.id) } == [["tall"], ["wide"]])
+        #expect(Masonry.estimatedHeight(of: wide, width: 200) == 150) // unremembered: the guess
+    }
 }

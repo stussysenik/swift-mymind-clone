@@ -177,3 +177,56 @@ a page still carrying a card the user has already archived does not put it back 
 does not get to overrule them), and a refusal that arrives after they have left the shelf
 changes nothing — there is no longer a shelf to put the card back onto, and the next load
 of that shelf is where they will learn the card is still on it.
+
+## D16. A draft is not a card with a made-up id
+Capture is optimistic: the thing you saved is on the wall before the server has heard of
+it. The obvious way to do that is to mint a client-side id, build a `Card`, and swap it
+for the real one when the POST answers. That is wrong, and the reason is worth stating.
+
+**A card is a thing the backend holds.** Every sentence the app can say about one —
+archive it, tag it, open it, ask what became of its enrichment — is addressed to the
+backend *by the id the backend gave it*. A placeholder wearing an invented id is a card
+you can archive into a 404, tag into a 404, and whose identity changes under the user's
+thumb the moment the real one arrives (a `matchedTransitionSource`, an open detail sheet,
+and a `LazyVStack`'s diff all key on that identity).
+
+So the placeholder is a **`Draft`**: its own type, its own `UUID`, held in `drafts` rather
+than in `cards`. It cannot be opened, moved or tagged — not because those are unimplemented
+but because there is nothing to address them to. It renders at the head of the first column,
+which is exactly where the masonry puts the newest card, so it is standing where the thing
+it stands for is about to be. When the server names the card, the draft goes and the `Card`
+takes its place with a **stable** identity — which is what lets enrichment land *in place*
+under an open detail sheet without closing it.
+
+Three consequences:
+
+1. **The client never guesses a card's type.** A capture is a link or a note, because those
+   are the only two things a client can honestly tell apart. That a link is a video, a
+   product, a book is read off the page — and reading pages is the backend's job (D4). A
+   bare `example.com` is therefore a *note*: prepending `https://` would be the app quietly
+   saving something the user did not type.
+2. **A refused save gives the words back.** The draft goes (it never was), the compose sheet
+   returns holding exactly what the user typed, and Save is one tap away. A capture that
+   eats what you wrote is worse than one that fails.
+3. **The poll is a read, and a read never overrules a write.** Enrichment landing on a card
+   the user has archived does not resurrect it, and enrichment landing on a card whose tag
+   is still in flight does not un-type the tag — the unconfirmed edit stands and settles on
+   its own terms (D13).
+
+## D17. The first page alone; the rest of the shelf at once
+The page walk used to be strictly serial: ask, paint, ask, paint. A 3k corpus is fifteen
+pages, and fifteen round trips one after another is a feed the user *watches arrive*.
+
+The first page still goes out alone, because it is the only page anybody is waiting on and
+nothing else deserves a round trip until it has painted. After that the shelf is a fixed
+corpus and the only thing between the user and all of it is latency, so the rest go out
+`pageWindow` (5) at a time — three windows instead of fifteen trips. Five, not more,
+because `URLSession`'s default per-host limit is six: asking for more would queue them
+behind each other while looking like it hadn't.
+
+Two things this pays for. Pages are handed on **in order**, whatever order they come back
+in — the shelf is newest-first and the wall is packed in that order, so a page appended out
+of turn would arrange the corpus in a way the backend never said. And the window asks
+**past the end** of the shelf: pages beyond the last come back empty rather than wrong, and
+an empty page is the cheapest answer the backend can give — cheaper than a round trip spent
+asking whether to ask.

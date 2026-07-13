@@ -30,6 +30,9 @@ enum CardMetrics {
     static let bodyLineLimit = 4.0
 
     static let tagRow = 24.0
+
+    /// The line a card shows about its own enrichment, and the one a draft shows about its save.
+    static let newsRow = 22.0
 }
 
 /// Masonry packing as a pure function: each card falls into whichever column is shortest
@@ -91,9 +94,11 @@ enum Masonry {
             height += CardMetrics.padding * 2
         }
 
-        if let title = card.title, !title.isEmpty {
+        // The card's name — its title, or the link it came from while nothing has read it yet. The
+        // tile draws whichever of those it has, so the packing measures whichever of those it has.
+        if let name = card.name {
             height += CardMetrics.titleLine * lines(
-                title,
+                name,
                 width: width,
                 characterWidth: CardMetrics.titleCharacter,
                 limit: CardMetrics.titleLineLimit
@@ -109,6 +114,13 @@ enum Masonry {
         }
         if !card.tags.isEmpty {
             height += CardMetrics.tagRow
+        }
+
+        // The line a card carries while the backend is still reading it, or has given up on it. It
+        // is a row on the tile, so it is a row here — and it goes away when the news does, which is
+        // one of the reasons a card visibly changes shape when its enrichment lands.
+        if card.enrichment != .done {
+            height += CardMetrics.newsRow
         }
 
         // A tile is never nothing. A card with neither media nor a word in it still draws as a

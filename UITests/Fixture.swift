@@ -15,12 +15,16 @@ enum Fixture {
         let id: String
         let title: String?
         let tags: [String]
+        /// Where the card came from — which is how the capture journey finds the card it just made:
+        /// the id is the backend's to mint, so the URL the user typed is the only thing the test and
+        /// the backend both already know about it.
+        let url: String?
         /// Which seeded cards actually carry a medium — so the media journey opens one that has
         /// something to open, rather than whichever card happened to be first.
         let imageURL: String?
 
         enum CodingKeys: String, CodingKey {
-            case id, title, tags
+            case id, title, tags, url
             case imageURL = "image_url"
         }
     }
@@ -45,6 +49,26 @@ enum Fixture {
         let list = request("/v1/cards/?view=\(shelf)&limit=200", method: "GET", token: token, body: nil)
         let (page, _) = try await URLSession.shared.data(for: list)
         return try JSONDecoder().decode(Page.self, from: page).cards
+    }
+
+    /// Takes a card the journey made back out of the feed.
+    ///
+    /// A capture journey is the one journey that *adds* to the corpus, and a corpus that grows by a
+    /// card every run is a fixture drifting away from what the seed script says it is. This is a
+    /// soft delete — the contract has no purge (task 3.4a) — so the card ends up in the trash, which
+    /// is the closest thing to "not in the mind" the backend offers.
+    static func discard(_ id: String) async throws {
+        struct Session: Decodable { let token: String }
+
+        let signIn = request("/v1/auth/signin", method: "POST", token: nil, body: [
+            "email": email, "password": password,
+        ])
+        let (session, _) = try await URLSession.shared.data(for: signIn)
+        let token = try JSONDecoder().decode(Session.self, from: session).token
+
+        _ = try await URLSession.shared.data(
+            for: request("/v1/cards/\(id)", method: "DELETE", token: token, body: nil)
+        )
     }
 
     private static func request(

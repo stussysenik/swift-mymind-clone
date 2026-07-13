@@ -8,6 +8,14 @@ public struct FeedReducer {
     /// ~15 round trips instead of 60.
     static let pageSize = 200
 
+    /// How many pages are in flight at once after the first one has painted.
+    ///
+    /// Five, because the point is to spend latency in parallel rather than to open as many sockets
+    /// as the phone will allow: five covers a 3k corpus in three windows, and `URLSession`'s default
+    /// per-host limit is six — asking for more would only queue them behind each other while looking
+    /// like it hadn't.
+    static let pageWindow = 5
+
     public enum Failure: Equatable, Sendable {
         /// The backend never answered. Retryable, and not the user's fault.
         case unreachable
@@ -57,6 +65,14 @@ public struct FeedReducer {
         /// set; this is the app saying out loud that it put it there.
         public var moveFailure: MoveFailure?
 
+        /// What the user is writing, if they are writing. `nil` is the compose sheet closed.
+        public var composing: Composing?
+
+        /// Cards the user has made that the server has not yet named. They stand at the head of the
+        /// wall — where the card will be the moment it has an id — and they are `Draft`s rather than
+        /// `Card`s because a card is a thing the backend holds (D16).
+        public var drafts: IdentifiedArrayOf<Draft> = []
+
         /// The move just made, still takeable back.
         ///
         /// Set only once the server has *agreed* to it. "Archived · Undo" is a claim about what the
@@ -88,6 +104,23 @@ public struct FeedReducer {
             guard case let .failed(failure) = status else { return nil }
             return failure
         }
+    }
+
+    /// The compose sheet: what the user has typed, and whether the last thing they typed was
+    /// refused. The text is state rather than the field's own business precisely because of that
+    /// second half — a refusal has to be able to hand it back.
+    public struct Composing: Equatable, Sendable {
+        public var text: String = ""
+        public var refused = false
+
+        public init(text: String = "", refused: Bool = false) {
+            self.text = text
+            self.refused = refused
+        }
+
+        /// What this would save, if it would save anything. `nil` is an empty box — and it is what
+        /// the Save button is disabled on, so the reducer is never asked to save nothing.
+        public var capture: Capture? { Capture(text: text) }
     }
 
     /// A card in the act of leaving, and where it was standing when it left.
@@ -127,6 +160,15 @@ public struct FeedReducer {
         case undoExpired
         /// What became of the homecoming.
         case undoSettled(Card.ID, Settlement)
+        /// The compose sheet: opened, closed, typed into, and sent.
+        case captureOpened
+        case captureDismissed
+        case captureEdited(String)
+        case captureSubmitted
+        /// What became of the save.
+        case captureSettled(Draft.ID, Creation)
+        /// The server has finished reading a card, and this is the card it ended up with.
+        case enriched(Card)
         /// A card was opened, or closed. `nil` closes.
         case examining(Card.ID?)
         /// The tags the user has just said this card should have. The whole set, not a delta.
@@ -148,13 +190,30 @@ public struct FeedReducer {
         case refused
     }
 
+    /// What became of a save. Success carries the card, because unlike every other write in here the
+    /// card is *new* — the draft never had an id to give, and the server's answer is the first time
+    /// anything knows what this card is called.
+    public enum Creation: Equatable, Sendable {
+        case created(Card)
+        case refused
+    }
+
     private enum CancelID: Hashable {
         case load
         /// Per card, so an edit to one card never cancels an edit to another.
         case tags(Card.ID)
         case move(Card.ID)
         case undo
+        /// Shared by every card being waited on, so leaving the shelf stops all of them at once.
+        /// They do not cancel each other: nothing here is `cancelInFlight`.
+        case enrichment
     }
+
+    /// How often we ask after a card, and for how long. Enrichment is a fetch and an inference —
+    /// seconds, not minutes — so a two-second tick fills the card in while the user is still looking
+    /// at it, and a minute of asking is well past the point where the answer was coming.
+    static let enrichmentInterval: Duration = .seconds(2)
+    static let enrichmentAttempts = 30
 
     /// How long the offer stands. Long enough to catch the hand that already knows it was wrong,
     /// short enough that it is gone before it becomes furniture.
@@ -162,6 +221,7 @@ public struct FeedReducer {
 
     @Dependency(\.myMindAPI) var api
     @Dependency(\.continuousClock) var clock
+    @Dependency(\.uuid) var uuid
 
     public init() {}
 
@@ -173,6 +233,77 @@ public struct FeedReducer {
 
             case let .examining(id):
                 state.examining = id
+                return .none
+
+            case .captureOpened:
+                state.composing = Composing()
+                return .none
+
+            case .captureDismissed:
+                state.composing = nil
+                return .none
+
+            case let .captureEdited(text):
+                // Typing *is* the retry. The complaint about the last attempt goes with the first
+                // keystroke of the next one, rather than sitting under a field that has since moved
+                // on from what it is complaining about.
+                state.composing?.text = text
+                state.composing?.refused = false
+                return .none
+
+            case .captureSubmitted:
+                guard let capture = state.composing?.capture else { return .none }
+                state.composing = nil
+
+                // The card stands in the feed the instant the user says save, because that is the
+                // truth they just made. What the server has yet to do is *name* it — and until it
+                // has, the thing on screen is a draft rather than a card, because there is nothing
+                // to address a word about it to (D16).
+                let draft = Draft(id: uuid(), capture: capture)
+                state.drafts.insert(draft, at: 0)
+
+                return .run { [api] send in
+                    let card = try await api.create(capture)
+                    await send(.captureSettled(draft.id, .created(card)))
+                } catch: { error, send in
+                    guard !MyMindError.isUnauthorized(error) else { return }
+                    await send(.captureSettled(draft.id, .refused))
+                }
+
+            case let .captureSettled(id, .created(card)):
+                // The user has walked off the shelf this card was made for. It is still made — and
+                // the next load of the feed is where they will meet it.
+                guard state.drafts.remove(id: id) != nil else { return .none }
+
+                // The head of the feed, which is where the backend keeps it too: the shelf comes
+                // back newest first, so the card the user just made is the card they just saw.
+                state.cards.insert(card, at: 0)
+                return watch(card)
+
+            case let .captureSettled(id, .refused):
+                guard let draft = state.drafts.remove(id: id) else { return .none }
+
+                // The card goes, because it never was. What the user *wrote* does not: it comes back
+                // in the sheet, in their own words, one tap away from being tried again. A capture
+                // that eats the thing you typed is worse than one that fails.
+                state.composing = Composing(text: draft.capture.text, refused: true)
+                return .none
+
+            case let .enriched(card):
+                // A card that left the shelf while we were waiting on it does not come back for
+                // this. The poll is a *read*, and a read does not get to overrule a move.
+                guard let showing = state.cards[id: card.id] else { return .none }
+
+                var landed = card
+                // An edit the user has made and the server has not yet confirmed is not the poll's
+                // to undo — the read may well have been taken before the write arrived. A card that
+                // silently loses the tag you just typed is the exact lie D13 exists to prevent, so
+                // the unconfirmed edit stands and settles on its own terms.
+                if let agreed = state.agreed[card.id], showing.tags != agreed {
+                    landed.tags = showing.tags
+                }
+
+                state.cards[id: card.id] = landed
                 return .none
 
             case let .lifecycleSelected(lifecycle):
@@ -196,15 +327,31 @@ public struct FeedReducer {
                 // nothing left to take back — the card is on another shelf, which is where it is
                 // taken back from now.
                 state.undo = nil
-                return .merge(.cancel(id: CancelID.undo), load(lifecycle))
+                // A draft is a card being made *for the feed*. Off the feed it has nowhere to stand,
+                // so it stops standing — the POST is already gone and the card will be there when
+                // the user comes back to the shelf it was made for.
+                state.drafts = []
+                // And nothing on this shelf is worth waiting on any more: the cards being waited on
+                // are gone from the screen, so the asking stops with them.
+                return .merge(
+                    .cancel(id: CancelID.undo),
+                    .cancel(id: CancelID.enrichment),
+                    load(lifecycle)
+                )
 
             case let .pageLoaded(.page(cards)):
                 // A page requested before the user archived a card is still carrying that card.
                 // Appending it would let the walk overrule them — the card would reappear on the
                 // shelf they had just taken it off, having done nothing wrong.
-                state.cards.append(contentsOf: cards.filter { state.departing[$0.id] == nil })
+                let landed = cards.filter { state.departing[$0.id] == nil }
+                state.cards.append(contentsOf: landed)
                 state.status = .loaded
-                return .none
+
+                // A card can be pending because it was made on this device a second ago — or on
+                // another one, or because the app was killed while the backend was still reading it.
+                // The rule does not care which: a card the server is still reading is a card we are
+                // still waiting on, and where it came from is not a fact about the card.
+                return .merge(landed.map(watch))
 
             case let .pageLoaded(.failed(failure)):
                 state.status = .failed(failure)
@@ -367,17 +514,91 @@ public struct FeedReducer {
         }
     }
 
-    /// Walks the shelf page by page, sending each one as it lands: the first page paints
-    /// immediately and the rest fill in behind it, so no screen ever waits on a corpus.
+    /// Waits on the backend to finish reading a card, and hands over the card it ends up with.
+    ///
+    /// There is no state machine here, because `pending` is a fact the server owns and the client's
+    /// only move is to ask again. Three things that asking gets right:
+    ///
+    /// A card that is *not* pending is not waited on — that is the guard, and it is why this can be
+    /// called on every card of every page without thinking about it.
+    ///
+    /// A failed ask is not a failed enrichment. The tick after it simply asks again: a card is not
+    /// broken because a request was, and the server's word on it is still coming.
+    ///
+    /// And the asking is bounded. A card still pending after a minute is not pending because we
+    /// stopped asking, and a client that polls forever is a client that never lets the radio sleep.
+    /// We stop asking without pretending to know anything — the card still says it is being read,
+    /// because that is the last thing the server said about it, and the next load of the shelf asks
+    /// the question again.
+    private func watch(_ card: Card) -> Effect<Action> {
+        guard card.enrichment == .pending else { return .none }
+
+        return .run { [api, clock] send in
+            for _ in 0..<Self.enrichmentAttempts {
+                try await clock.sleep(for: Self.enrichmentInterval)
+
+                guard let read = try? await api.card(card.id) else { continue }
+                guard read.enrichment != .pending else { continue }
+
+                await send(.enriched(read))
+                return
+            }
+        }
+        .cancellable(id: CancelID.enrichment)
+    }
+
+    /// Walks the shelf, and gets the whole of it onto the device as fast as the network will give it
+    /// up.
+    ///
+    /// The first page is asked for **alone**, because it is the only page anybody is waiting on: it
+    /// paints, and until it has, nothing else is worth a round trip. From then on the situation is
+    /// different — the shelf is a fixed corpus and the only thing standing between the user and all
+    /// of it is latency — so the remaining pages are asked for `pageWindow` at a time. A 3k corpus is
+    /// fifteen pages: end to end that is fifteen round trips asked one after another, and three
+    /// asked in windows. On a phone, where a round trip is a hundred milliseconds of radio rather
+    /// than a millisecond of loopback, that is the difference between a feed that is *there* and one
+    /// the user can watch filling in.
+    ///
+    /// The pages are handed on **in order**, whatever order they come back in. The shelf has an
+    /// order — newest first — and the wall is packed in that order, so a page appended out of turn
+    /// would put the corpus on screen in an arrangement the backend never said and shuffle it on the
+    /// next load. Waiting for a window before painting it is a few milliseconds; getting the order
+    /// wrong is visible.
+    ///
+    /// The window is speculative past the end of the shelf, and that is fine and deliberate: pages
+    /// beyond the last one come back empty rather than wrong, and an empty page is the cheapest
+    /// answer the backend can give. That is what we spend to avoid a round trip spent *asking
+    /// whether* to ask.
     private func load(_ lifecycle: Card.Lifecycle) -> Effect<Action> {
         .run { [api] send in
-            var offset = 0
+            // The page the screen is waiting on.
+            let first = try await api.cards(lifecycle, Self.pageSize, 0)
+            await send(.pageLoaded(.page(first)))
+
+            // A short first page is the whole shelf.
+            guard first.count == Self.pageSize else { return }
+
+            var offset = Self.pageSize
             while true {
-                let page = try await api.cards(lifecycle, Self.pageSize, offset)
-                await send(.pageLoaded(.page(page)))
-                // A short page is the last page. A full one might not be, so we ask again.
-                guard page.count == Self.pageSize else { return }
-                offset += page.count
+                let window = try await withThrowingTaskGroup(of: (Int, [Card]).self) { group in
+                    for index in 0..<Self.pageWindow {
+                        let at = offset + index * Self.pageSize
+                        group.addTask { (index, try await api.cards(lifecycle, Self.pageSize, at)) }
+                    }
+
+                    var pages = [[Card]](repeating: [], count: Self.pageWindow)
+                    for try await (index, page) in group { pages[index] = page }
+                    return pages
+                }
+
+                for page in window where !page.isEmpty {
+                    await send(.pageLoaded(.page(page)))
+                }
+
+                // A page that came back short is the end of the shelf — and everything we asked for
+                // after it was past the end, which is exactly why it came back empty.
+                guard window.allSatisfy({ $0.count == Self.pageSize }) else { return }
+                offset += Self.pageWindow * Self.pageSize
             }
         } catch: { error, send in
             // A 401 is not the feed's to report. The middleware has already cleared the

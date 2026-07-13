@@ -49,8 +49,18 @@ are implemented first; this change consumes them.
       gap is not mistaken for an oversight.
 
 ## 4. Capture (verify: URL save shows enriching → enriched in place, no refresh)
-- [ ] 4.1 Capture reducer: optimistic insert, POST, failure rollback with input preserved
-- [ ] 4.2 Enrichment polling effect updating the card in place; `failed` state indicator
+- [x] 4.1 Capture reducer: optimistic insert, POST, failure rollback with input preserved. The
+      placeholder is a `Draft` — its own type, its own id — not a `Card` wearing an invented one: a
+      card is a thing the backend holds, and a fake id is a card you can archive into a 404 (design
+      D16). A capture is a link or a note, because that is all a client can honestly tell apart;
+      what a link *is* stays the enrichment's to say (D4).
+- [x] 4.2 Enrichment polling effect updating the card in place; `failed` state indicator. Every
+      pending card is watched, not only the ones made on this device — where a card came from is not
+      a fact about the card. The poll is a read: it does not resurrect a card the user archived, and
+      it does not un-type a tag whose write is still in flight (D13).
+- [x] 4.3 The shelf, as fast as the network will give it up: the first page alone (it is the one the
+      screen waits on), then the rest `pageWindow` at a time, delivered in order — three round trips
+      for a 3k corpus instead of fifteen (design D17).
 
 ## 5. Search (verify: TestStore proves cancellation ordering)
 - [ ] 5.1 Debounced search-as-you-type over `GET /v1/search` with in-flight cancellation

@@ -103,6 +103,50 @@ public struct MyMindClient: Sendable {
         }
     }
 
+    /// Makes a card.
+    ///
+    /// The card comes back *before* it means anything: an id, the type we asked for, whatever the
+    /// user gave it, and `enrichment_status: pending`. The title, the tags and the image are the
+    /// backend's to fetch, and `card(id:)` is how a caller finds out that it has.
+    ///
+    /// `title` and `image_url` are the enrichment's to fill in, so this does not offer them: a
+    /// client that titled its own cards would be a client whose titles the enrichment then
+    /// overwrites.
+    public func create(
+        type: Operations.postV1Cards.Input.Body.jsonPayload._typePayload,
+        url: String?,
+        content: String?
+    ) async throws -> Components.Schemas.Card {
+        let response = try await client.postV1Cards(
+            body: .json(.init(_type: type, url: url, content: content))
+        )
+
+        switch response {
+        case .ok(let ok):
+            return try ok.body.json
+        case .undocumented(let status, _):
+            throw MyMindClientError.unexpectedStatus(status)
+        }
+    }
+
+    /// One card, as the server now has it.
+    ///
+    /// The enrichment poll's only question. A 404 is a card that is not there — thrown, like any
+    /// other answer we cannot use, because a caller asking after a card it just made has no more
+    /// idea what to do with "gone" than with "500".
+    public func card(id: String) async throws -> Components.Schemas.Card {
+        let response = try await client.getV1CardsById(path: .init(id: id))
+
+        switch response {
+        case .ok(let ok):
+            return try ok.body.json
+        case .notFound:
+            throw MyMindClientError.unexpectedStatus(404)
+        case .undocumented(let status, _):
+            throw MyMindClientError.unexpectedStatus(status)
+        }
+    }
+
     /// Replaces a card's tags with exactly this set.
     ///
     /// The contract has no add-one and no remove-one — `PATCH` takes the whole array — so the

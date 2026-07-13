@@ -39,11 +39,23 @@ struct FeedView: View {
         NavigationStack {
             content
                 .navigationTitle(store.lifecycle.title)
-                .toolbar { shelfMenu }
+                .toolbar {
+                    captureButton
+                    shelfMenu
+                }
                 .overlay(alignment: .bottom) { toast }
                 .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.85), value: store.undo)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .sheet(
+            isPresented: Binding(
+                get: { store.composing != nil },
+                set: { presented in if !presented { store.send(.captureDismissed) } }
+            )
+        ) {
+            CaptureSheet(store: store)
+                .presentationDetents([.medium])
+        }
         .examining(
             Binding(
                 get: { store.examined },
@@ -120,6 +132,17 @@ struct FeedView: View {
                         id: \.offset
                     ) { index, column in
                         LazyVStack(spacing: CardMetrics.gutter) {
+                            // The drafts stand at the head of the first column — which is exactly
+                            // where the masonry will put the card the moment the server names it,
+                            // because the newest card is the first one packed and the first one
+                            // packed falls leftmost. The placeholder is standing where the thing it
+                            // stands for is about to be.
+                            if index == 0 {
+                                ForEach(store.drafts) { draft in
+                                    DraftTile(draft: draft, width: columnWidth)
+                                }
+                            }
+
                             // Identified by the backend's id, so a tile that gains a tag
                             // re-evaluates alone and its neighbours do not.
                             ForEach(Array(column.enumerated()), id: \.element.id) { position, card in
@@ -168,6 +191,24 @@ struct FeedView: View {
                 .padding(.horizontal, CardMetrics.gutter)
                 .padding(.bottom, 12)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+
+    /// Offered on the feed and nowhere else. A card you save lands in the feed — that is what the
+    /// backend does with a new card — so a plus button on the archive would be an invitation to make
+    /// something the user then cannot see. The draft would have no shelf to stand on.
+    @ToolbarContentBuilder
+    private var captureButton: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            if store.lifecycle == .active {
+                Button {
+                    store.send(.captureOpened)
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .accessibilityLabel("Save something")
+                .accessibilityIdentifier(AccessibilityID.capture)
+            }
         }
     }
 
@@ -253,8 +294,9 @@ private struct CardTile: View {
 
             if card.hasText {
                 VStack(alignment: .leading, spacing: CardMetrics.spacing) {
-                    if let title = card.title, !title.isEmpty {
-                        Text(title)
+                    // Its title, or — while nothing has read it — the link the user saved.
+                    if let name = card.name {
+                        Text(name)
                             .font(.headline)
                             .lineLimit(Int(CardMetrics.titleLineLimit))
                     }
@@ -272,6 +314,16 @@ private struct CardTile: View {
                             .foregroundStyle(.tertiary)
                             .lineLimit(1)
                     }
+
+                    // What the card has to say about its own enrichment — and nothing at all once
+                    // it has landed, because a card that worked has no news.
+                    if let news = card.enrichment.news {
+                        News(
+                            text: news.text,
+                            symbol: news.symbol,
+                            waiting: card.enrichment == .pending
+                        )
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(CardMetrics.padding)
@@ -281,6 +333,131 @@ private struct CardTile: View {
         .background(.background.secondary)
         .clipShape(RoundedRectangle(cornerRadius: CardMetrics.corner))
         .contentShape(RoundedRectangle(cornerRadius: CardMetrics.corner))
+    }
+}
+
+/// A card the user has made, standing where it will be, before the server has named it.
+///
+/// It is not a `Button`, and that is the design rather than an omission: it cannot be opened,
+/// archived or tagged, because every one of those is a sentence addressed to a card the backend
+/// holds and this is not one yet (D16). What it can do is show the user their own words back and say
+/// that they are on their way — which, for the half-second the POST takes, is the whole truth.
+private struct DraftTile: View {
+    let draft: Draft
+    let width: CGFloat
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: CardMetrics.spacing) {
+            Text(draft.capture.text)
+                .font(.headline)
+                .lineLimit(Int(CardMetrics.titleLineLimit))
+
+            News(text: "Saving", symbol: draft.capture.kind.symbol, waiting: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(CardMetrics.padding)
+        .frame(width: width)
+        .background(.background.secondary)
+        .clipShape(RoundedRectangle(cornerRadius: CardMetrics.corner))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(AccessibilityID.draft)
+    }
+}
+
+/// A line on the face of a card about something that is still happening to it — the save that is in
+/// flight, the reading the backend has not finished, the reading it gave up on.
+///
+/// It pulses only while something really is coming: the pulse is a claim about the *server*, and it
+/// stops when the server stops. A card the backend gave up on holds still, because it is not waiting
+/// for anything. And neither is a spinner, which would be the app saying *it* is busy — it isn't.
+/// The card is on screen, it is already the user's, and nothing about it is blocked.
+private struct News: View {
+    let text: String
+    let symbol: String
+    let waiting: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pulsing = false
+
+    var body: some View {
+        Label(text, systemImage: symbol)
+            .font(.caption)
+            .foregroundStyle(.tertiary)
+            .lineLimit(1)
+            .opacity(pulsing ? 0.45 : 1)
+            .animation(
+                reduceMotion || !waiting
+                    ? nil
+                    : .easeInOut(duration: 0.9).repeatForever(autoreverses: true),
+                value: pulsing
+            )
+            .onAppear { pulsing = waiting }
+    }
+}
+
+/// The compose sheet.
+///
+/// One field, because there is one question: what do you want to keep? A link and a thought go in
+/// the same box — the app reads which of the two it was handed (D16) rather than making the user
+/// classify their own mind, and what the link actually *is* is the backend's to work out (D4).
+private struct CaptureSheet: View {
+    @Bindable var store: StoreOf<FeedReducer>
+
+    /// The keyboard is up when the sheet is: the user tapped a plus to write something, and making
+    /// them then tap the field would be asking twice.
+    @FocusState private var writing: Bool
+
+    private var text: Binding<String> {
+        Binding(
+            get: { store.composing?.text ?? "" },
+            set: { store.send(.captureEdited($0)) }
+        )
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 16) {
+                TextField("Paste a link, or write a note", text: text, axis: .vertical)
+                    .font(.body)
+                    .lineLimit(1...8)
+                    // A URL is not a sentence: capitalised or autocorrected, it is a different
+                    // address — and often not one at all. (Only iOS has a keyboard with an opinion;
+                    // the package builds for macOS so `swift test` needs no simulator.)
+                    #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                    #endif
+                    .autocorrectionDisabled()
+                    .focused($writing)
+                    .accessibilityIdentifier(AccessibilityID.captureField)
+
+                // The one moment the optimism was wrong. The text above is the user's own, handed
+                // back untouched: Save is one tap away, and nothing they wrote was spent on the
+                // attempt that failed.
+                if store.composing?.refused == true {
+                    Text("That didn't reach your mind. Nothing was saved — try again.")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .accessibilityIdentifier(AccessibilityID.captureFailure)
+                }
+
+                Spacer()
+            }
+            .padding(CardMetrics.detailPadding)
+            .navigationTitle("Save")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { store.send(.captureDismissed) }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { store.send(.captureSubmitted) }
+                        // An empty box saves nothing, and the button says so rather than the
+                        // reducer having to know how to refuse it.
+                        .disabled(store.composing?.capture == nil)
+                        .accessibilityIdentifier(AccessibilityID.captureSave)
+                }
+            }
+        }
+        .onAppear { writing = true }
     }
 }
 

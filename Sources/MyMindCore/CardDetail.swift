@@ -105,7 +105,7 @@ struct CardDetail: View {
 
             // Nothing is said when enrichment is done — a card that worked has no news.
             if let news = card.enrichment.news {
-                Text(news)
+                Label(news.text, systemImage: news.symbol)
             }
         }
         .font(.caption)
@@ -322,13 +322,15 @@ struct Flow: Layout {
 }
 
 extension Card.Enrichment {
-    /// What the card has to say about its own enrichment. A card that enriched successfully says
-    /// nothing: it has nothing to report, and a green tick on every card is noise.
-    var news: String? {
+    /// What the card has to say about its own enrichment: the words, and the mark that goes with
+    /// them. A card that enriched successfully says nothing — it has nothing to report, and a green
+    /// tick on every card is noise. Which is why this is one optional rather than two: there is no
+    /// symbol for a card with no news, and `nil` is the only honest thing to hold for it.
+    var news: (text: String, symbol: String)? {
         switch self {
-        case .pending: "Still reading it"
+        case .pending: ("Still reading it", "sparkles")
         case .done: nil
-        case .failed: "Couldn't read this one"
+        case .failed: ("Couldn't read this one", "exclamationmark.triangle")
         }
     }
 }

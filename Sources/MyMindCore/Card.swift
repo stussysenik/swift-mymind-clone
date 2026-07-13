@@ -67,12 +67,28 @@ extension Card {
         case archive, trash, restore
     }
 
+    /// What goes on the face of the card.
+    ///
+    /// Its title, once something has read it — and until then the link the user saved, which is not
+    /// a placeholder but the only name the card has and a perfectly good one. A card the backend has
+    /// not got to yet is not a blank tile: the user knows exactly what they put there.
+    ///
+    /// The host and path, not the whole URL: a 200-character tracking link tells nobody anything,
+    /// and the domain tells them what they saved.
+    public var name: String? {
+        if let title, !title.isEmpty { return title }
+        guard let url else { return nil }
+        return url.host().map { $0 + url.path() } ?? url.absoluteString
+    }
+
     /// Whether the card has anything to say beyond its media. A card that is only a photograph
     /// gets no text block, no padding, and no empty gutter under the picture — it is the
     /// picture. Asked by the layout and by the tile, so it lives on the card and is answered
     /// once.
+    ///
+    /// A card mid-enrichment always has something to say, even if only that it is being read.
     public var hasText: Bool {
-        title?.isEmpty == false || content?.isEmpty == false || !tags.isEmpty
+        name != nil || content?.isEmpty == false || !tags.isEmpty || enrichment != .done
     }
 }
 

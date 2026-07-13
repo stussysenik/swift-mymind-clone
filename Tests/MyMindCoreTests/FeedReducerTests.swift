@@ -31,31 +31,63 @@ struct FeedReducerTests {
         }
     }
 
-    @Test("a full page is not assumed to be the last one")
+    @Test("the whole shelf is walked, and everything after the first page is asked for at once")
     func walksEveryPage() async {
-        // Exactly a page: the only honest reading is "there may be more", so it asks again.
-        let full = (0..<FeedReducer.pageSize).map { card("p\($0)") }
-        let tail = [card("tail")]
+        // A corpus of two full pages and a short one — so the walk has to keep going past a full
+        // page, and has to stop at the short one.
+        let corpus = (0..<(FeedReducer.pageSize * 2 + 3)).map { card("p\($0)") }
+        let asking = LockIsolated(0)
+        /// How many requests were in flight at the moment each page was asked for. Recorded per page
+        /// rather than as a running peak: "the first page was asked for alone" is a claim about the
+        /// instant it was asked, and by the time the store has received it the window behind it has
+        /// long since gone out.
+        let atOnce = LockIsolated([Int: Int]())
 
         let store = TestStore(initialState: FeedReducer.State()) {
             FeedReducer()
         } withDependencies: {
             $0.myMindAPI.cards = { _, limit, offset in
                 #expect(limit == FeedReducer.pageSize)
-                return offset == 0 ? full : tail
+
+                asking.withValue { $0 += 1 }
+                // Every request gives the others a chance to start before any of them answers, so a
+                // walk that really is serial cannot accidentally look concurrent here.
+                await Task.yield()
+                atOnce.withValue { $0[offset] = asking.value }
+                defer { asking.withValue { $0 -= 1 } }
+
+                return Array(corpus.dropFirst(offset).prefix(limit))
             }
         }
 
         await store.send(.task)
-        // The first page paints before the second is even asked for — the point of
-        // streaming pages rather than awaiting the corpus.
-        await store.receive(.pageLoaded(.page(full))) {
-            $0.cards = IdentifiedArray(uniqueElements: full)
+
+        let first = Array(corpus.prefix(FeedReducer.pageSize))
+        // The first page paints before anything else is even asked for. It is the one the user is
+        // waiting on, and it is not made to wait behind the corpus.
+        await store.receive(.pageLoaded(.page(first))) {
+            $0.cards = IdentifiedArray(uniqueElements: first)
             $0.status = .loaded
         }
-        await store.receive(.pageLoaded(.page(tail))) {
-            $0.cards.append(contentsOf: tail)
-        }
+        #expect(
+            atOnce.value[0] == 1,
+            "The page the screen is waiting on went out alongside pages nobody is waiting on."
+        )
+
+        let second = Array(corpus.dropFirst(FeedReducer.pageSize).prefix(FeedReducer.pageSize))
+        let tail = Array(corpus.suffix(3))
+        // In order, whatever order they came back in: the shelf is newest-first and the wall is
+        // packed in that order.
+        await store.receive(.pageLoaded(.page(second))) { $0.cards.append(contentsOf: second) }
+        await store.receive(.pageLoaded(.page(tail))) { $0.cards.append(contentsOf: tail) }
+
+        #expect(store.state.cards.count == corpus.count)
+        // And the rest of the shelf went out together rather than one round trip at a time — which,
+        // on a phone, is the whole difference between a feed that is there and one you watch arrive.
+        #expect(
+            atOnce.value[FeedReducer.pageSize] == FeedReducer.pageWindow,
+            "The pages after the first were still walked one at a time."
+        )
     }
 
     @Test("a server that never answered is not blamed on the user")
@@ -717,4 +749,204 @@ struct FeedReducerTests {
         await clock.advance(by: FeedReducer.undoWindow)
         await store.receive(.undoExpired) { $0.undo = nil }
     }
+
+    // MARK: Capture
+
+    /// The whole of §4's promise, walked once: the card is on the wall before the server has heard
+    /// of it, it becomes a real card the moment the server names it, and it fills itself in where it
+    /// stands — with nothing refreshed, reloaded, or re-fetched by the user.
+    @Test("a saved link stands in the feed at once, is named by the server, and fills itself in")
+    func captureInsertsThenEnrichesInPlace() async {
+        let clock = TestClock()
+        let raw = Card(id: "new", kind: .article, url: link, enrichment: .pending)
+        let enriched = Card(
+            id: "new",
+            kind: .article,
+            title: "Example Domain",
+            url: link,
+            tags: ["web"],
+            enrichment: .done
+        )
+
+        let store = TestStore(initialState: FeedReducer.State(cards: [card("a")], status: .loaded)) {
+            FeedReducer()
+        } withDependencies: {
+            $0.continuousClock = clock
+            $0.uuid = .incrementing
+            $0.myMindAPI.create = { capture in
+                #expect(capture == .link(link))
+                return raw
+            }
+            $0.myMindAPI.card = { id in
+                #expect(id == "new")
+                return enriched
+            }
+        }
+
+        await store.send(.captureOpened) { $0.composing = FeedReducer.Composing() }
+        await store.send(.captureEdited(link.absoluteString)) {
+            $0.composing = FeedReducer.Composing(text: link.absoluteString)
+        }
+
+        let draft = Draft(id: UUID(0), capture: .link(link))
+        await store.send(.captureSubmitted) {
+            // The sheet goes, and the card is on the wall — before a single byte has left the
+            // device, because the user saving something is a truth they just made.
+            $0.composing = nil
+            $0.drafts = [draft]
+        }
+
+        await store.receive(.captureSettled(draft.id, .created(raw))) {
+            // Named. The stand-in goes, and the card it stood for takes its place at the head of the
+            // feed — which is where the backend keeps it too.
+            $0.drafts = []
+            $0.cards = [raw, card("a")]
+        }
+
+        // Nothing has happened yet: the backend is still reading the page, and the app is waiting
+        // rather than pretending.
+        await clock.advance(by: FeedReducer.enrichmentInterval)
+        await store.receive(.enriched(enriched)) {
+            // In place. Same card, same id, same position in the wall — it simply knows what it is
+            // now. The user did not refresh anything.
+            $0.cards = [enriched, card("a")]
+        }
+    }
+
+    @Test("a save the server refuses gives the user their words back")
+    func refusedCaptureReturnsTheInput() async {
+        let store = TestStore(initialState: FeedReducer.State(status: .loaded)) {
+            FeedReducer()
+        } withDependencies: {
+            $0.uuid = .incrementing
+            $0.myMindAPI.create = { _ in throw Refusal() }
+        }
+
+        await store.send(.captureOpened) { $0.composing = FeedReducer.Composing() }
+        await store.send(.captureEdited("ask her about the ferry")) {
+            $0.composing = FeedReducer.Composing(text: "ask her about the ferry")
+        }
+
+        let draft = Draft(id: UUID(0), capture: .note("ask her about the ferry"))
+        await store.send(.captureSubmitted) {
+            $0.composing = nil
+            $0.drafts = [draft]
+        }
+
+        await store.receive(.captureSettled(draft.id, .refused)) {
+            // The card goes, because it never was. The words do not — they come back in the sheet,
+            // exactly as typed, one tap from being tried again. A capture that eats what you wrote
+            // is worse than one that fails.
+            $0.drafts = []
+            $0.composing = FeedReducer.Composing(text: "ask her about the ferry", refused: true)
+        }
+
+        // And the complaint is about the last attempt, not the next one: typing is the retry.
+        await store.send(.captureEdited("ask her about the ferry tomorrow")) {
+            $0.composing = FeedReducer.Composing(text: "ask her about the ferry tomorrow")
+        }
+    }
+
+    /// A page can carry a card the backend is still reading — one saved on another device, or one
+    /// the app was killed in the middle of. The rule is about the card, not about who made it.
+    @Test("a pending card from the shelf is waited on too, and says so when the reading fails")
+    func failedEnrichmentKeepsTheCard() async {
+        let clock = TestClock()
+        let pending = Card(id: "p", kind: .article, url: link, enrichment: .pending)
+        let failed = Card(id: "p", kind: .article, url: link, enrichment: .failed)
+
+        let store = TestStore(initialState: FeedReducer.State()) {
+            FeedReducer()
+        } withDependencies: {
+            $0.continuousClock = clock
+            $0.myMindAPI.cards = { _, _, _ in [pending] }
+            $0.myMindAPI.card = { _ in failed }
+        }
+
+        await store.send(.task)
+        await store.receive(.pageLoaded(.page([pending]))) {
+            $0.cards = [pending]
+            $0.status = .loaded
+        }
+
+        await clock.advance(by: FeedReducer.enrichmentInterval)
+        await store.receive(.enriched(failed)) {
+            // Still here, still the user's, still carrying the link they saved — and now saying,
+            // quietly, that nothing more is coming. A card that vanishes because a scraper failed is
+            // the app losing something the user gave it.
+            $0.cards = [failed]
+        }
+        #expect(store.state.cards[id: "p"]?.name == "example.com/")
+    }
+
+    @Test("a card being read while the user tags it does not lose the tag")
+    func enrichmentDoesNotUntypeAnUnconfirmedTag() async {
+        // A tag typed a moment ago and still in flight: on the card, and ahead of the anchor, which
+        // is the server's last word (D13).
+        var state = FeedReducer.State(
+            cards: [Card(id: "p", kind: .article, url: link, tags: ["ferry"], enrichment: .pending)],
+            status: .loaded
+        )
+        state.agreed = ["p": []]
+
+        let store = TestStore(initialState: state) { FeedReducer() }
+
+        // The poll's answer was read off the server *before* the tag got there. Taking its tags
+        // wholesale would un-type the word the user is still looking at — so it doesn't, and the
+        // edit settles on its own terms.
+        let enriched = Card(
+            id: "p", kind: .article, title: "Example Domain", url: link, tags: ["web"], enrichment: .done
+        )
+        await store.send(.enriched(enriched)) {
+            $0.cards[id: "p"] = Card(
+                id: "p",
+                kind: .article,
+                title: "Example Domain",
+                url: link,
+                tags: ["ferry"],
+                enrichment: .done
+            )
+        }
+
+        await store.send(.tagsSettled("p", ["ferry"], .saved)) { $0.agreed = ["p": ["ferry"]] }
+    }
+
+    @Test("a card archived while it was being read does not come back for the answer")
+    func enrichmentDoesNotResurrectAMovedCard() async {
+        let store = TestStore(initialState: FeedReducer.State(cards: [card("a")], status: .loaded)) {
+            FeedReducer()
+        }
+
+        // The card is not on the shelf — the user took it off. The poll is a read, and a read does
+        // not get to overrule a move.
+        await store.send(.enriched(Card(id: "gone", kind: .article, enrichment: .done)))
+        #expect(store.state.cards.ids == ["a"])
+    }
+
+    @Test("leaving the shelf leaves the draft behind")
+    func switchingShelvesDropsDrafts() async {
+        var state = FeedReducer.State(cards: [card("a")], status: .loaded)
+        state.drafts = [Draft(id: UUID(0), capture: .note("a thought"))]
+
+        let store = TestStore(initialState: state) {
+            FeedReducer()
+        } withDependencies: {
+            $0.myMindAPI.cards = { _, _, _ in [] }
+        }
+
+        // A draft is a card being made *for the feed*. On the archive it has nowhere to stand — and
+        // the POST is already gone, so the card will be waiting on the feed when they come back.
+        await store.send(.lifecycleSelected(.archived)) {
+            $0.lifecycle = .archived
+            $0.cards = []
+            $0.status = .loading
+            $0.drafts = []
+        }
+        await store.receive(.pageLoaded(.page([]))) { $0.status = .loaded }
+    }
 }
+
+/// A link, and the only one these tests need.
+private let link = URL(string: "https://example.com/")!
+
+private struct Refusal: Error {}

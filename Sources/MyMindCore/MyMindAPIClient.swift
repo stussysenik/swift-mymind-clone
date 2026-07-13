@@ -26,6 +26,14 @@ public struct MyMindAPIClient: Sendable {
         _ offset: Int
     ) async throws -> [Card]
 
+    /// A card, made. The client says which of the two things it was handed — a link, or something
+    /// the user wrote — and nothing more; what the link turns out to *be* is read off the page by
+    /// the backend, never guessed here (D4).
+    public var create: @Sendable (_ capture: Capture) async throws -> Card
+
+    /// One card, as the server now has it. The enrichment poll's only question.
+    public var card: @Sendable (_ id: Card.ID) async throws -> Card
+
     /// The card's tags, as the user has just said they should be. A replacement, not a delta —
     /// which is what the contract offers, and what makes a burst of edits converge on the last
     /// one instead of on whichever request happened to land last.
@@ -63,6 +71,16 @@ extension MyMindAPIClient: DependencyKey {
                 try await client.cards(view: lifecycle.wire, limit: limit, offset: offset)
                     .map(Card.init)
             },
+            create: { capture in
+                Card(
+                    try await client.create(
+                        type: capture.wire,
+                        url: capture.url?.absoluteString,
+                        content: capture.content
+                    )
+                )
+            },
+            card: { Card(try await client.card(id: $0)) },
             updateTags: { try await client.updateTags(id: $0, tags: $1) },
             move: { id, move in
                 switch move {

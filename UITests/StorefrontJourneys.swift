@@ -221,6 +221,72 @@ final class StorefrontJourneys: XCTestCase {
         )
     }
 
+    /// A link saved, and watched all the way home: the app makes the card, the backend names it, and
+    /// the backend's reading of the page lands on the card *while the user is looking at it*.
+    ///
+    /// The last assertion is the whole of §4. Nothing was refreshed, nothing was re-fetched, no shelf
+    /// was re-walked — the tile that was on screen with nothing but a URL on it now carries the title
+    /// the backend scraped, which is the promise the spec makes and the only one a journey can prove.
+    ///
+    /// What is *not* asserted here: the draft — the placeholder that stands in the feed before the
+    /// server answers. Its whole life is the POST's, which against a local backend is milliseconds,
+    /// so a journey that waited for it would be racing the network it is supposed to be testing. The
+    /// `TestStore` proves it exists before the response, deterministically and every time; this tier
+    /// proves the parts a `TestStore` cannot.
+    func testCapturingALinkEnrichesInPlace() async throws {
+        // Unique per run. The backend keeps what earlier runs saved, and a URL it has already read
+        // would let this pass without a page ever being fetched.
+        let url = "https://example.com/?run=\(UInt64(Date().timeIntervalSince1970))"
+
+        let app = XCUIApplication.launchedOnStorefront()
+        XCTAssertTrue(app.element(AccessibilityID.feedGrid).waitForExistence(timeout: 15))
+
+        app.element(AccessibilityID.capture).tap()
+        let field = app.element(AccessibilityID.captureField)
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText(url)
+        app.element(AccessibilityID.captureSave).tap()
+
+        // The id is the backend's to mint, so the URL is the only thing this test and the app both
+        // know about the card. Finding it here is itself the proof that the POST really happened.
+        let id = try await backendEventually(holds: url)
+        addTeardownBlock { try await Fixture.discard(id) }
+
+        let tile = app.element(AccessibilityID.card(id))
+        XCTAssertTrue(
+            tile.waitForExistence(timeout: 10),
+            "The saved card never appeared in the feed — and nothing here reloaded it, so if it is not there it never arrived."
+        )
+
+        // It gains its title where it stands. The card was on the wall with a bare URL on its face;
+        // now it says what the page is called, and nobody asked it to.
+        await fulfillment(
+            of: [
+                expectation(
+                    for: NSPredicate(format: "label CONTAINS[c] %@", "Example Domain"),
+                    evaluatedWith: tile
+                )
+            ],
+            timeout: 60
+        )
+    }
+
+    /// The card the backend made for a URL we just saved — waited for, because the app is ahead of
+    /// the server by design and a first read can honestly be too early.
+    private func backendEventually(holds url: String, deadline: Int = 20) async throws -> String {
+        for _ in 0..<deadline {
+            let cards = try await Fixture.cards(on: "active")
+            if let card = cards.first(where: { $0.url == url }) { return card.id }
+            try await Task.sleep(for: .seconds(1))
+        }
+        // Not a skip and not a soft assertion: without an id there is no card to look for, and every
+        // claim below this line would be about nothing.
+        struct NeverLanded: Error {}
+        XCTFail("The backend never received the card the app said it saved.")
+        throw NeverLanded()
+    }
+
     /// The backend, asked independently, and given a moment: the write is optimistic, so the app
     /// is ahead of the server by design and a first read can honestly be too early.
     private func assertBackendEventually(

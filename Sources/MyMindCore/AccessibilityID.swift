@@ -19,6 +19,15 @@ public enum AccessibilityID {
     /// that id, so it can assert on *that* card rather than on "some card".
     public static func card(_ id: String) -> String { "feed.card.\(id)" }
 
+    /// Capture: the way in, the one field, the way to send it, and the news that it was refused.
+    public static let capture = "feed.capture"
+    public static let captureField = "feed.capture.field"
+    public static let captureSave = "feed.capture.save"
+    public static let captureFailure = "feed.capture.failure"
+    /// A card the user has made that the server has not yet named. It has no backend id to be
+    /// addressed by — that is the whole point of it — so there is one name for all of them.
+    public static let draft = "feed.draft"
+
     /// A card, opened. The detail itself, the medium within it that opens the viewer, and the
     /// link out to wherever the card came from.
     public static let cardDetail = "card.detail"

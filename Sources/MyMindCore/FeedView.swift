@@ -15,21 +15,10 @@ struct FeedView: View {
     /// layout it is trying to measure.
     @State private var width: CGFloat = 0
 
-    /// Owned by the view, not the reducer: what is worth speculatively downloading is a
-    /// function of where the user is looking, and where the user is looking is not state
-    /// the app has any business remembering.
-    @State private var prefetch = CardImagePrefetcher()
-
-    @Environment(\.displayScale) private var scale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(MediaMemory.self) private var memory
 
-    private static let columnCount = 2
-
-    private var columnWidth: CGFloat {
-        let gutters = CardMetrics.gutter * CGFloat(Self.columnCount + 1)
-        return max((width - gutters) / CGFloat(Self.columnCount), 0)
-    }
+    private var columnWidth: CGFloat { Wall.columnWidth(in: width) }
 
     /// The namespace the zoom transition matches across: a tile registers itself in it, and the
     /// card grows out of *that* tile rather than appearing from nowhere.
@@ -43,6 +32,25 @@ struct FeedView: View {
                     captureButton
                     shelfMenu
                 }
+                .searchable(
+                    text: Binding(
+                        get: { store.search?.query ?? "" },
+                        set: { store.send(.searchEdited($0)) }
+                    ),
+                    isPresented: Binding(
+                        get: { store.search != nil },
+                        set: { store.send($0 ? .searchOpened : .searchDismissed) }
+                    ),
+                    prompt: "Search your mind"
+                )
+                // A query is not a sentence. Capitalised, it is a different word than the one that
+                // was typed, and autocorrected it is often not the user's word at all — the same
+                // reason the capture field refuses both (only iOS has a keyboard with an opinion; the
+                // package builds for macOS so `swift test` needs no simulator).
+                #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                #endif
+                .autocorrectionDisabled()
                 .overlay(alignment: .bottom) { toast }
                 .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.85), value: store.undo)
         }
@@ -70,8 +78,20 @@ struct FeedView: View {
         .task { await store.send(.task).finish() }
     }
 
+    /// A search takes the wall. It is not a filter over the shelf and it does not sit beside it —
+    /// it is a different question, whose answer comes from wherever the cards happen to live, and
+    /// leaving the shelf visible underneath would invite the user to read the results as part of it.
     @ViewBuilder
     private var content: some View {
+        if let search = store.search {
+            answer(search)
+        } else {
+            shelf
+        }
+    }
+
+    @ViewBuilder
+    private var shelf: some View {
         switch store.status {
         case .loading:
             ProgressView()
@@ -112,76 +132,99 @@ struct FeedView: View {
                     .padding(.horizontal, CardMetrics.gutter)
             }
 
-            // Before the first layout pass there is no width to pack against, and an image
-            // requested at zero pixels is a decode we would have to throw away — and a
-            // poisoned cache key besides.
-            if columnWidth > 0 {
-                HStack(alignment: .top, spacing: CardMetrics.gutter) {
-                    ForEach(
-                        Array(
-                            Masonry.columns(
-                                store.cards,
-                                count: Self.columnCount,
-                                width: columnWidth,
-                                // The packing asks the memory how tall each card's media really
-                                // is. Everything the layout knows, it knows from the data.
-                                aspect: memory.aspect(of:)
-                            )
-                            .enumerated()
-                        ),
-                        id: \.offset
-                    ) { index, column in
-                        LazyVStack(spacing: CardMetrics.gutter) {
-                            // The drafts stand at the head of the first column — which is exactly
-                            // where the masonry will put the card the moment the server names it,
-                            // because the newest card is the first one packed and the first one
-                            // packed falls leftmost. The placeholder is standing where the thing it
-                            // stands for is about to be.
-                            if index == 0 {
-                                ForEach(store.drafts) { draft in
-                                    DraftTile(draft: draft, width: columnWidth)
-                                }
-                            }
-
-                            // Identified by the backend's id, so a tile that gains a tag
-                            // re-evaluates alone and its neighbours do not.
-                            ForEach(Array(column.enumerated()), id: \.element.id) { position, card in
-                                CardTile(
-                                    card: card,
-                                    width: columnWidth,
-                                    // Which moves this shelf offers is the shelf's to say, not the
-                                    // tile's — the tile only shows what it is handed.
-                                    moves: store.lifecycle.moves,
-                                    open: { store.send(.examining(card.id)) },
-                                    move: { store.send(.moved(card.id, $0)) }
-                                )
-                                // Where the card will grow from. Registered on the tile itself,
-                                // so what opens is visibly the thing that was touched.
-                                .matchedTransitionSource(id: card.id, in: cards)
-                                // The frontier is wherever a tile last came into being.
-                                // `LazyVStack` only builds tiles near the viewport, so
-                                // this fires exactly where the user is looking.
-                                .onAppear {
-                                    prefetch.frontier(
-                                        position,
-                                        of: index,
-                                        in: column,
-                                        width: columnWidth,
-                                        scale: scale
-                                    )
-                                }
-                            }
-                        }
-                        .frame(width: columnWidth)
-                    }
-                }
+            wall(store.cards.elements, subject: "shelf.\(store.lifecycle.rawValue)", drafts: store.drafts)
                 .padding(CardMetrics.gutter)
-            }
         }
         .accessibilityIdentifier(AccessibilityID.feedGrid)
-        // A shelf we have left is not worth another byte, and neither is a feed off screen.
-        .onChange(of: store.lifecycle) { prefetch.stop() }
-        .onDisappear { prefetch.stop() }
+    }
+
+    /// What the mind had to say — and, before it has said anything, what it is being asked.
+    ///
+    /// Five screens, because these are five different facts and the user is owed the difference.
+    /// Nothing has been asked. The question could not be asked at all. The question was asked and the
+    /// answer was nothing — which is a fact about the corpus, and names the words that found none of
+    /// it. The answer is something. And, before any of that, the very first question is still out.
+    ///
+    /// The order is load-bearing: a search that never reached the server has an empty answer too, and
+    /// rendering *that* as "nothing matches" would blame the corpus for the network.
+    @ViewBuilder
+    private func answer(_ search: FeedReducer.Search) -> some View {
+        if search.query.isEmpty {
+            Message(
+                title: "Search your mind",
+                detail: "Titles, notes, links and tags — and the things they are about."
+            )
+            .accessibilityIdentifier(AccessibilityID.searchPrompt)
+        } else if search.isEmpty, search.failed {
+            Message(
+                title: "Can't reach your mind",
+                detail: "The search didn't answer. Nothing is lost — try again in a moment."
+            )
+            .accessibilityIdentifier(AccessibilityID.searchFailure)
+        } else if let asked = search.asked, search.isEmpty {
+            Message(
+                title: "Nothing matches “\(asked)”",
+                detail: "No card has those words in it, and none of them is about it either."
+            )
+            .accessibilityIdentifier(AccessibilityID.searchEmpty)
+        } else if let asked = search.asked {
+            results(search, asked: asked)
+        } else {
+            // The first question is out and nothing has come back. Not an empty state: nothing has
+            // been *answered* yet, and saying "nothing matches" before the mind has spoken is a lie
+            // the next few hundred milliseconds would disprove.
+            ProgressView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func results(_ search: FeedReducer.Search, asked: String) -> some View {
+        ScrollView {
+            // The wall keeps the last answer it was given. A question that could not be asked does
+            // not take away the one that was — it says so, above cards that are still true.
+            if search.failed {
+                Banner(text: "Couldn't reach your mind. These are the last results it gave.")
+                    .accessibilityIdentifier(AccessibilityID.searchFailure)
+                    .padding(.horizontal, CardMetrics.gutter)
+            }
+
+            VStack(alignment: .leading, spacing: 24) {
+                if !store.matches.isEmpty {
+                    Heading(title: "Matches", detail: "Your words are in these.")
+                    wall(store.matches, subject: "matches.\(asked)")
+                }
+
+                // Named, not merged. A card with none of your words in it, sitting unannounced in a
+                // wall of cards that have them, is the app declining to say why it is there.
+                if !store.related.isEmpty {
+                    Heading(title: "Related", detail: "These are about the same thing.")
+                    wall(store.related, subject: "related.\(asked)")
+                }
+            }
+            .padding(CardMetrics.gutter)
+        }
+        .accessibilityIdentifier(AccessibilityID.searchResults)
+    }
+
+    /// Cards, packed. Before the first layout pass there is no width to pack against, and an image
+    /// requested at zero pixels is a decode we would have to throw away — and a poisoned cache key
+    /// besides.
+    @ViewBuilder
+    private func wall(_ cards: [Card], subject: String, drafts: IdentifiedArrayOf<Draft> = []) -> some View {
+        if columnWidth > 0 {
+            Wall(
+                cards: cards,
+                drafts: drafts,
+                subject: subject,
+                // Which moves are on offer is the *wall's* to say, not the tile's: on a shelf they
+                // are the shelf's moves, and in a search there are none.
+                moves: store.moves,
+                columnWidth: columnWidth,
+                namespace: self.cards,
+                open: { store.send(.examining($0)) },
+                move: { store.send(.moved($0, $1)) }
+            )
+        }
     }
 
     @ViewBuilder
@@ -196,11 +239,12 @@ struct FeedView: View {
 
     /// Offered on the feed and nowhere else. A card you save lands in the feed — that is what the
     /// backend does with a new card — so a plus button on the archive would be an invitation to make
-    /// something the user then cannot see. The draft would have no shelf to stand on.
+    /// something the user then cannot see. The draft would have no shelf to stand on; and a search,
+    /// which is not a shelf at all, is no place to stand either.
     @ToolbarContentBuilder
     private var captureButton: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
-            if store.lifecycle == .active {
+            if store.lifecycle == .active, store.search == nil {
                 Button {
                     store.send(.captureOpened)
                 } label: {
@@ -234,6 +278,128 @@ struct FeedView: View {
     }
 }
 
+/// The wall: cards, packed into columns at their natural heights.
+///
+/// It knows nothing about shelves and nothing about searches. It is handed cards, a width, and the
+/// moves those cards are being offered, and it packs them — which is what lets the shelf and the two
+/// halves of a search answer all be the same wall rather than three that drift apart.
+struct Wall: View {
+    let cards: [Card]
+    /// What is being made, and has nowhere else to stand yet. Empty everywhere but the feed.
+    var drafts: IdentifiedArrayOf<Draft> = []
+
+    /// What this wall is showing. Never rendered: it is how the wall learns that the cards under it
+    /// are a *different corpus* rather than more of the same one — the moment every byte it was
+    /// speculating on stops being worth having.
+    let subject: String
+
+    let moves: [Card.Move]
+    let columnWidth: CGFloat
+    let namespace: Namespace.ID
+    let open: (Card.ID) -> Void
+    let move: (Card.ID, Card.Move) -> Void
+
+    /// Owned by the wall, not the reducer: what is worth speculatively downloading is a function of
+    /// where the user is looking, and where the user is looking is not state the app has any business
+    /// remembering. One per wall — the prefetcher tracks a frontier per column, and two walls on
+    /// screen at once are two sets of columns.
+    @State private var prefetch = CardImagePrefetcher()
+
+    @Environment(MediaMemory.self) private var memory
+    @Environment(\.displayScale) private var scale
+
+    static let columnCount = 2
+
+    static func columnWidth(in width: CGFloat) -> CGFloat {
+        let gutters = CardMetrics.gutter * CGFloat(columnCount + 1)
+        return max((width - gutters) / CGFloat(columnCount), 0)
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: CardMetrics.gutter) {
+            ForEach(
+                Array(
+                    Masonry.columns(
+                        cards,
+                        count: Self.columnCount,
+                        width: columnWidth,
+                        // The packing asks the memory how tall each card's media really is.
+                        // Everything the layout knows, it knows from the data.
+                        aspect: memory.aspect(of:)
+                    )
+                    .enumerated()
+                ),
+                id: \.offset
+            ) { index, column in
+                LazyVStack(spacing: CardMetrics.gutter) {
+                    // The drafts stand at the head of the first column — which is exactly where the
+                    // masonry will put the card the moment the server names it, because the newest
+                    // card is the first one packed and the first one packed falls leftmost. The
+                    // placeholder is standing where the thing it stands for is about to be.
+                    if index == 0 {
+                        ForEach(drafts) { draft in
+                            DraftTile(draft: draft, width: columnWidth)
+                        }
+                    }
+
+                    // Identified by the backend's id, so a tile that gains a tag re-evaluates alone
+                    // and its neighbours do not.
+                    ForEach(Array(column.enumerated()), id: \.element.id) { position, card in
+                        CardTile(
+                            card: card,
+                            width: columnWidth,
+                            moves: moves,
+                            open: { open(card.id) },
+                            move: { move(card.id, $0) }
+                        )
+                        // Where the card will grow from. Registered on the tile itself, so what
+                        // opens is visibly the thing that was touched.
+                        .matchedTransitionSource(id: card.id, in: namespace)
+                        // The frontier is wherever a tile last came into being. `LazyVStack` only
+                        // builds tiles near the viewport, so this fires exactly where the user is
+                        // looking.
+                        .onAppear {
+                            prefetch.frontier(
+                                position,
+                                of: index,
+                                in: column,
+                                width: columnWidth,
+                                scale: scale
+                            )
+                        }
+                    }
+                }
+                .frame(width: columnWidth)
+            }
+        }
+        // A corpus we have left is not worth another byte, and neither is a wall off screen.
+        .onChange(of: subject) { prefetch.stop() }
+        .onDisappear { prefetch.stop() }
+    }
+}
+
+/// Why the cards below it are there.
+///
+/// A search gives two answers, and they are two different claims: the cards your words are *in*, and
+/// the cards the mind says are merely *about* them. Running them together into one wall would leave
+/// the user staring at a card with none of their words on it, unable to tell whether the search is
+/// clever or broken.
+private struct Heading: View {
+    let title: String
+    let detail: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.headline)
+            Text(detail)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// One card. Everything it renders comes from the card and nothing from the feed around
 /// it — which is what lets a mutation re-evaluate one tile instead of the grid.
 ///
@@ -256,13 +422,7 @@ private struct CardTile: View {
             .buttonStyle(CardPress(reduceMotion: reduceMotion))
             .focusable()
             .focused($focused)
-            // A masonry tile is not a list row: it has no row to slide out of, and `.swipeActions`
-            // exists only inside a `List`. The context menu is what the platform gives a *grid*
-            // cell — the same long-press Photos and Files answer to — and it costs nothing to
-            // VoiceOver, which reads it as the card's available actions (design D14).
-            .contextMenu {
-                MoveButtons(card: card.id, moves: moves, move: move)
-            }
+            .modifier(Moves(card: card.id, moves: moves, move: move))
             // Hover, on the devices that have a pointer. The card lifts — it says *this one*,
             // and it says it before you commit to touching it.
             .onHover { hovering = $0 }
@@ -333,6 +493,31 @@ private struct CardTile: View {
         .background(.background.secondary)
         .clipShape(RoundedRectangle(cornerRadius: CardMetrics.corner))
         .contentShape(RoundedRectangle(cornerRadius: CardMetrics.corner))
+    }
+}
+
+/// The moves a tile offers, where the platform keeps a grid cell's actions.
+///
+/// A masonry tile is not a list row: it has no row to slide out of, and `.swipeActions` exists only
+/// inside a `List`. The context menu is the long press Photos and Files answer to, and it costs
+/// nothing to VoiceOver, which reads it as the card's available actions (design D14).
+///
+/// A card with no moves gets **no menu at all**, rather than an empty one — a long press that answers
+/// with a blank sheet is worse than a long press that does nothing. That is the state a search result
+/// is in: it is not standing on a shelf, so there is nowhere to send it from (D18).
+private struct Moves: ViewModifier {
+    let card: Card.ID
+    let moves: [Card.Move]
+    let move: (Card.Move) -> Void
+
+    func body(content: Content) -> some View {
+        if moves.isEmpty {
+            content
+        } else {
+            content.contextMenu {
+                MoveButtons(card: card, moves: moves, move: move)
+            }
+        }
     }
 }
 

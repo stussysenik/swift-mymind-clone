@@ -272,6 +272,73 @@ final class StorefrontJourneys: XCTestCase {
         )
     }
 
+    /// A word typed into the field, and the card that has it.
+    ///
+    /// What this tier proves that a `TestStore` cannot: the query really reaches `GET /v1/search`, the
+    /// backend's hybrid answer really decodes, and the card it names really lands on the wall — a wall
+    /// that is *not* the feed, which is the assertion that the results are the search's own and not
+    /// the shelf sitting underneath them.
+    ///
+    /// What it does not assert is the no-results state. Search is hybrid: a query with no exact match
+    /// still has nearest neighbours, so "nothing matches" is a claim about the *backend's* similarity
+    /// floor rather than about this client, and a journey that leaned on it would be testing the
+    /// embedding. The `TestStore` proves the state deterministically; the empty *field*, which is this
+    /// client's own to get right, is proven below.
+    func testSearchingForACardTheMindHolds() async throws {
+        // A word out of a card's own title — the one thing the seed and the backend's index are
+        // guaranteed to agree on. The *last* word, because every fixture title begins with the same
+        // one, and a query that matched the whole corpus would prove nothing about which card it found.
+        let active = try await Fixture.cards(on: "active")
+        let titled = try XCTUnwrap(
+            active.first { ($0.title?.split(separator: " ").last?.count ?? 0) >= 5 },
+            "No seeded card's title ends in a word distinctive enough to search for."
+        )
+        let word = try XCTUnwrap(titled.title?.split(separator: " ").last).lowercased()
+
+        let app = XCUIApplication.launchedOnStorefront()
+        XCTAssertTrue(app.element(AccessibilityID.feedGrid).waitForExistence(timeout: 15))
+
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "The feed has no search field.")
+        field.tap()
+
+        // An empty field has asked nothing, and says so — rather than showing a blank wall or a
+        // spinner for a question nobody has put (§5.2).
+        XCTAssertTrue(
+            app.element(AccessibilityID.searchPrompt).waitForExistence(timeout: 5),
+            "A raised, empty search field showed no designed state."
+        )
+
+        // Typed into whatever the tap put the cursor in, rather than into the element handle we
+        // reached for it by: raising the search bar replaces the field, and the one we tapped is not
+        // the one that ends up holding the keyboard.
+        app.typeText(word)
+        XCTAssertEqual(app.searchFields.firstMatch.value as? String, word, "The query never reached the field.")
+
+        XCTAssertTrue(
+            app.element(AccessibilityID.searchResults).waitForExistence(timeout: 15),
+            "The query never came back with an answer to paint."
+        )
+        XCTAssertTrue(
+            app.element(AccessibilityID.card(titled.id)).waitForExistence(timeout: 10),
+            "The card whose own title carries '\(word)' is not in the results for it."
+        )
+        // The results are the search's wall, not the shelf showing through it.
+        XCTAssertFalse(
+            app.element(AccessibilityID.feedGrid).exists,
+            "The feed is still on screen underneath the results; the search is rendering as a filter."
+        )
+
+        // And taking the words back out takes the answer with them: an answer left standing under an
+        // empty field is the app answering a question no longer on the screen.
+        for _ in 0..<word.count { field.typeText(XCUIKeyboardKey.delete.rawValue) }
+
+        XCTAssertTrue(
+            app.element(AccessibilityID.searchPrompt).waitForExistence(timeout: 10),
+            "Emptying the field left the last answer on the wall."
+        )
+    }
+
     /// The card the backend made for a URL we just saved — waited for, because the app is ahead of
     /// the server by design and a first read can honestly be too early.
     private func backendEventually(holds url: String, deadline: Int = 20) async throws -> String {

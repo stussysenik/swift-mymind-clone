@@ -230,3 +230,49 @@ of turn would arrange the corpus in a way the backend never said. And the window
 **past the end** of the shelf: pages beyond the last come back empty rather than wrong, and
 an empty page is the cheapest answer the backend can give — cheaper than a round trip spent
 asking whether to ask.
+
+## D18. A search is not a shelf
+`GET /v1/search` takes no `view`. That is the contract saying something, not forgetting
+something: a search reaches the **whole mind**, and its answer can carry a card from
+anywhere — the archive, the trash, a page the walk has not reached. The seeded backend
+proves it: searching the feed returns an archived card among the neighbours.
+
+Three things follow, and each is a rule rather than a workaround.
+
+**1. A card has one home.** The shelf holds the cards of the shelf; a search holds only
+the cards the shelf has *not* got. Every read and every write resolves shelf-first, so a
+card that turns up in both is one card — read once, written once, rendered once. The
+alternative (search keeps its own copies) is two cards: tag one from a search result,
+close the search, and the tag is missing from the feed. Not a bug to be fixed by
+remembering to update two arrays — a bug made *impossible* by there only being one.
+
+**2. A search offers no moves.** A move is a sentence about a shelf — "take this off the
+feed" — and a search is a question about the whole mind. Its answers are not standing on
+any shelf, so offering to archive one would be the app guessing which shelf the card is on.
+A card with no moves gets **no context menu at all**, not an empty one. Its *tags* are still
+its own: a tag is a fact about the card, a move is a sentence about a shelf. (The contract
+does in fact say — `archived_at`, `deleted_at` — and reading it onto `Card` is what would
+let a search move cards. Recorded as 5.3, not faked.)
+
+**3. Stepping onto a shelf ends the question.** The answer was resolved against a shelf
+that a shelf-switch tears down; half of it would quietly stop resolving and vanish.
+
+**The debounce and the cancellation are one mechanism.** The pause and the request live in
+the same effect under the same cancellation id, `cancelInFlight`. A keystroke arriving mid-
+flight kills the sleep and the request together — so there is only ever *one* question out,
+and it is the last one asked. The results cannot arrive out of order because there is
+nothing to arrive out of order with. What survives is D13's residue: cancellation is a
+request to stop, not a guarantee of silence, so an answer already on its way home still
+lands — which is why the answer **carries the question it is about**, and an answer to
+anything but the question on screen is not an answer at all.
+
+**Four screens, not one.** Nothing asked, nothing answered *yet*, answered with nothing,
+answered with something. A search that could not reach the server has an empty answer too,
+and rendering *that* as "nothing matches" would blame the corpus for the network — so a
+failed search does not move `asked`, does not take away the last answer, and says which of
+the two it is.
+
+**The exact/related split is shown, not merged.** The backend returns one list plus the ids
+of the cards the words are literally *in*. Merging them into one wall would leave the user
+staring at a card with none of their words on it, unable to tell whether the search is clever
+or broken. Two headed sections; each keeps the backend's own ranking within it.

@@ -26,6 +26,10 @@ public struct MyMindAPIClient: Sendable {
         _ offset: Int
     ) async throws -> [Card]
 
+    /// A question, asked of the whole mind. The answer says which cards the words are *in* and which
+    /// are merely *about* them — two claims, kept apart from here up (D18).
+    public var search: @Sendable (_ query: String) async throws -> Found
+
     /// A card, made. The client says which of the two things it was handed — a link, or something
     /// the user wrote — and nothing more; what the link turns out to *be* is read off the page by
     /// the backend, never guessed here (D4).
@@ -70,6 +74,15 @@ extension MyMindAPIClient: DependencyKey {
             cards: { lifecycle, limit, offset in
                 try await client.cards(view: lifecycle.wire, limit: limit, offset: offset)
                     .map(Card.init)
+            },
+            search: { query in
+                let found = try await client.search(query: query)
+                // Partitioned at the seam, where the wire's `exact_ids` is still in hand. Above here
+                // the answer is two answers, and nothing has to remember to keep them apart.
+                return Found(
+                    cards: found.cards.map(Card.init),
+                    exact: Set(found.exact)
+                )
             },
             create: { capture in
                 Card(

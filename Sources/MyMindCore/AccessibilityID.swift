@@ -47,6 +47,17 @@ public enum AccessibilityID {
     public static let mediaViewer = "media.viewer"
     public static let mediaViewerClose = "media.viewer.close"
 
+    /// Search. The four screens it can be on are four different facts, and each earns its own name so
+    /// a journey can tell "nothing was asked" from "nothing was found" — which is the whole of §5.2.
+    ///
+    /// The field itself has none: `.searchable` renders the system's search bar, and a journey reaches
+    /// it as `app.searchFields` — asserting on the platform's own control rather than dressing it in
+    /// a name we invented.
+    public static let searchResults = "feed.search.results"
+    public static let searchPrompt = "feed.search.prompt"
+    public static let searchEmpty = "feed.search.empty"
+    public static let searchFailure = "feed.search.failure"
+
     /// The shelf switcher, and each shelf within it.
     public static let shelfMenu = "feed.shelf.menu"
     public static func shelf(_ lifecycle: Card.Lifecycle) -> String {

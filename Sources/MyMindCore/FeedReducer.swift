@@ -81,8 +81,48 @@ public struct FeedReducer {
         /// and cancellation is a request to stop, not a guarantee of silence (D13, D15).
         public var undo: Undo?
 
+        /// The question being asked of the whole mind, if one is being asked. `nil` is the search
+        /// field down, and the wall showing the shelf.
+        public var search: Search?
+
+        /// A card, wherever the app is holding it.
+        ///
+        /// The shelf holds the cards of the shelf. A search holds only the cards the shelf has *not*
+        /// got — so the shelf's card always wins this lookup, and a card that turns up in both is one
+        /// card: read once, written once, rendered once (D18).
+        public func card(_ id: Card.ID) -> Card? {
+            cards[id: id] ?? search?.found[id: id]
+        }
+
+        /// Changes a card wherever it lives. Every write in this reducer goes through here, which is
+        /// what makes "the tag you typed on a card you found is on the card you had" true by
+        /// construction rather than by remembering to update two arrays.
+        mutating func write(_ id: Card.ID, _ change: (inout Card) -> Void) {
+            if var card = cards[id: id] {
+                change(&card)
+                cards[id: id] = card
+            } else if var card = search?.found[id: id] {
+                change(&card)
+                search?.found[id: id] = card
+            }
+        }
+
+        /// The cards the search found, in the order it found them — resolved wherever they live.
+        public var matches: [Card] { (search?.matches ?? []).compactMap(card) }
+        public var related: [Card] { (search?.related ?? []).compactMap(card) }
+
+        /// The moves the wall offers a card.
+        ///
+        /// The shelf's, when you are standing on a shelf — and **none at all** while you are
+        /// searching. A move is a sentence about a shelf ("take this off the feed"), and a search is
+        /// a question about the whole mind: its answers come from wherever they live, so offering to
+        /// archive one would be the app guessing which shelf the card is on. The contract does in
+        /// fact say (`archived_at`, `deleted_at`), and reading it is what would let search move
+        /// cards — recorded as task 5.3 rather than faked here.
+        public var moves: [Card.Move] { search == nil ? lifecycle.moves : [] }
+
         public var examined: Card? {
-            examining.flatMap { cards[id: $0] }
+            examining.flatMap(card)
         }
 
         public init(
@@ -167,6 +207,13 @@ public struct FeedReducer {
         case captureSubmitted
         /// What became of the save.
         case captureSettled(Draft.ID, Creation)
+        /// The search field, raised and lowered, and typed into.
+        case searchOpened
+        case searchDismissed
+        case searchEdited(String)
+        /// What the mind had to say — about *this* question, which is carried so that an answer the
+        /// user has already typed past can be recognised as the stale news it is.
+        case searched(String, Answer)
         /// The server has finished reading a card, and this is the card it ended up with.
         case enriched(Card)
         /// A card was opened, or closed. `nil` closes.
@@ -198,6 +245,13 @@ public struct FeedReducer {
         case refused
     }
 
+    /// What the mind had to say. A failed search is not an empty one — "nothing matches" is a fact
+    /// about the corpus, and a request that never landed is a fact about the network.
+    public enum Answer: Equatable, Sendable {
+        case found(Found)
+        case failed
+    }
+
     private enum CancelID: Hashable {
         case load
         /// Per card, so an edit to one card never cancels an edit to another.
@@ -207,7 +261,17 @@ public struct FeedReducer {
         /// Shared by every card being waited on, so leaving the shelf stops all of them at once.
         /// They do not cancel each other: nothing here is `cancelInFlight`.
         case enrichment
+        /// One question at a time, and it is the last one asked. Everything §5 promises falls out of
+        /// this one id being shared and `cancelInFlight`.
+        case search
     }
+
+    /// How long the field waits for the hand to stop.
+    ///
+    /// A quarter of a second is about a keystroke and a half of a fast typist: long enough that a
+    /// typed word is one question rather than five, short enough that the wall feels like it is
+    /// answering *you* rather than catching up with you.
+    static let searchDebounce: Duration = .milliseconds(250)
 
     /// How often we ask after a card, and for how long. Enrichment is a fetch and an inference —
     /// seconds, not minutes — so a two-second tick fills the card in while the user is still looking
@@ -234,6 +298,88 @@ public struct FeedReducer {
             case let .examining(id):
                 state.examining = id
                 return .none
+
+            case .searchOpened:
+                // Raising a field that is already up is not a new question. SwiftUI drives a
+                // presentation binding by *setting* it, and it sets it again on renders where nothing
+                // has changed — so an open that wiped the search would wipe the words the user was in
+                // the middle of typing, on the very keystroke they typed them.
+                guard state.search == nil else { return .none }
+                state.search = Search()
+                return .none
+
+            case .searchDismissed:
+                // The cards the search was holding go with it — they were the answer to a question
+                // nobody is asking any more. A card of them that was open closes with them, because
+                // `examined` resolves through the two places a card can live and this was the only
+                // one holding it.
+                state.search = nil
+                return .cancel(id: CancelID.search)
+
+            case let .searchEdited(query):
+                guard state.search != nil else { return .none }
+                state.search?.query = query
+
+                // An empty field is not a question. Nothing is asked, and the last answer goes with
+                // the words it belonged to — leaving results up under an empty field would be the app
+                // showing the user the answer to a question no longer on screen.
+                guard !query.isEmpty else {
+                    state.search = Search()
+                    return .cancel(id: CancelID.search)
+                }
+
+                // Typing *is* the retry. The complaint about the last attempt goes with the first
+                // keystroke of the next one, rather than sitting over a question that has moved on.
+                state.search?.failed = false
+
+                return .run { [api, clock] send in
+                    // The pause *is* the debounce, and it is inside the same effect as the request —
+                    // so a keystroke arriving before it is up cancels the sleep and the request
+                    // together. There is therefore only ever one question in flight and it is the
+                    // last one asked, which is why answers cannot arrive out of order rather than
+                    // being sorted back into it after the fact.
+                    try await clock.sleep(for: Self.searchDebounce)
+                    await send(.searched(query, .found(try await api.search(query))))
+                } catch: { error, send in
+                    // A 401 is the root's to handle, and a cancellation never reaches here at all.
+                    guard !MyMindError.isUnauthorized(error) else { return }
+                    await send(.searched(query, .failed))
+                }
+                .cancellable(id: CancelID.search, cancelInFlight: true)
+
+            case let .searched(query, answer):
+                // News about a question the user has already typed past. Cancellation is a request to
+                // stop, not a guarantee of silence (D13) — an answer that was already on its way when
+                // the next keystroke cancelled it still lands, and it is not the answer to what is on
+                // screen. The question they are waiting on is still out, and it will speak for itself.
+                guard var search = state.search, search.query == query else { return .none }
+
+                switch answer {
+                case let .found(found):
+                    search.failed = false
+                    search.asked = query
+                    search.matches = found.matches.map(\.id)
+                    search.related = found.related.map(\.id)
+                    // A card the shelf already holds is *the shelf's* card; the search only names it.
+                    // What the search keeps is what the shelf has not got — the archived, the trashed,
+                    // the pages the walk has not reached — so no card is ever held twice (D18).
+                    search.found = IdentifiedArray(
+                        uniqueElements: found.cards.filter { state.cards[id: $0.id] == nil }
+                    )
+
+                case .failed:
+                    search.failed = true
+                    // `asked` does not move, and the cards below it do not go. It names the question
+                    // the wall is actually answering — and this question answered nothing. What is on
+                    // the wall was true when it arrived, and taking it away because a *later* request
+                    // failed would cost the user something they had.
+                }
+
+                state.search = search
+
+                // A card the backend is still reading is a card we are still waiting on — and where
+                // we happened to *find* it is not a fact about the card (§4.2).
+                return .merge(state.search?.found.map(watch) ?? [])
 
             case .captureOpened:
                 state.composing = Composing()
@@ -292,7 +438,7 @@ public struct FeedReducer {
             case let .enriched(card):
                 // A card that left the shelf while we were waiting on it does not come back for
                 // this. The poll is a *read*, and a read does not get to overrule a move.
-                guard let showing = state.cards[id: card.id] else { return .none }
+                guard let showing = state.card(card.id) else { return .none }
 
                 var landed = card
                 // An edit the user has made and the server has not yet confirmed is not the poll's
@@ -303,7 +449,7 @@ public struct FeedReducer {
                     landed.tags = showing.tags
                 }
 
-                state.cards[id: card.id] = landed
+                state.write(card.id) { $0 = landed }
                 return .none
 
             case let .lifecycleSelected(lifecycle):
@@ -331,11 +477,17 @@ public struct FeedReducer {
                 // so it stops standing — the POST is already gone and the card will be there when
                 // the user comes back to the shelf it was made for.
                 state.drafts = []
+                // A search is a question about the whole mind; a shelf is a place you have gone to
+                // look. Going there ends the question — and it has to, because the answer was
+                // resolved against the shelf that is now being torn down: half its cards would
+                // resolve to nothing and quietly vanish from the wall.
+                state.search = nil
                 // And nothing on this shelf is worth waiting on any more: the cards being waited on
                 // are gone from the screen, so the asking stops with them.
                 return .merge(
                     .cancel(id: CancelID.undo),
                     .cancel(id: CancelID.enrichment),
+                    .cancel(id: CancelID.search),
                     load(lifecycle)
                 )
 
@@ -462,7 +614,7 @@ public struct FeedReducer {
                 return .none
 
             case let .tagsEdited(id, tags):
-                guard let card = state.cards[id: id], card.tags != tags else { return .none }
+                guard let card = state.card(id), card.tags != tags else { return .none }
 
                 // The first write to a card anchors on the card as the server handed it to us —
                 // which is, by definition, what the server last agreed its tags were. Later writes
@@ -470,7 +622,7 @@ public struct FeedReducer {
                 // them, below.
                 if state.agreed[id] == nil { state.agreed[id] = card.tags }
                 state.tagFailure = nil
-                state.cards[id: id]?.tags = tags
+                state.write(id) { $0.tags = tags }
 
                 // The tag is on the card the instant it is typed, because that is the truth the
                 // user just made — the request is how we tell the server about it, not how we
@@ -500,13 +652,13 @@ public struct FeedReducer {
                 // News about a set the card has already moved past — a write the user overtook
                 // before it failed. The edit that superseded it is the one whose fate they are
                 // waiting on, and it will speak for itself.
-                guard state.cards[id: id]?.tags == tags else { return .none }
+                guard state.card(id)?.tags == tags else { return .none }
 
                 // The tag never reached the user's mind. Leaving it on the card would be the app
                 // telling a comfortable lie about what it holds — so the card returns to what the
                 // server actually has, and says out loud that it did.
                 if let agreed = state.agreed.removeValue(forKey: id) {
-                    state.cards[id: id]?.tags = agreed
+                    state.write(id) { $0.tags = agreed }
                 }
                 state.tagFailure = id
                 return .none

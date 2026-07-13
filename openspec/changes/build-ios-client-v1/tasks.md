@@ -63,8 +63,21 @@ are implemented first; this change consumes them.
       for a 3k corpus instead of fifteen (design D17).
 
 ## 5. Search (verify: TestStore proves cancellation ordering)
-- [ ] 5.1 Debounced search-as-you-type over `GET /v1/search` with in-flight cancellation
-- [ ] 5.2 Designed empty / no-results states
+- [x] 5.1 Debounced search-as-you-type over `GET /v1/search` with in-flight cancellation. The pause and
+      the request are one effect under one `cancelInFlight` id, so a keystroke kills both: there is only
+      ever one question out and it is the last one asked, which is *why* answers cannot arrive out of
+      order rather than being sorted back into it (design D18). A search is not a shelf — it takes no
+      `view` and reaches the whole mind — so a card has one home, a result offers no moves, and stepping
+      onto a shelf ends the question.
+- [x] 5.2 Designed empty / no-results states. Four screens, because they are four facts: nothing asked,
+      nothing answered yet, answered with nothing (named, so the user sees the words that found none of
+      it), and answered. A search that never reached the server has an empty answer too, and rendering
+      *that* as "nothing matches" would blame the corpus for the network.
+- [ ] 5.3 Follow-up: moves on a search result. A card's shelf is a fact the contract already tells us
+      (`archived_at`, `deleted_at`) and this client currently drops on the floor. Reading it onto `Card`
+      is what would let a result be archived from where it was found — and would make the archived card
+      a search legitimately surfaces actionable instead of merely visible. Deliberately out of §5:
+      offering a move today would mean guessing the shelf, and the guess is a 404 waiting to happen.
 
 ## 6. Graph (verify: simulation unit tests + 60fps interaction on device)
 - [ ] 6.1 Pure simulation step `(GraphState, dt) -> GraphState` with determinism + convergence tests

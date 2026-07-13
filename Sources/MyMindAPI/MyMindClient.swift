@@ -103,6 +103,26 @@ public struct MyMindClient: Sendable {
         }
     }
 
+    /// Asks the whole mind a question.
+    ///
+    /// There is no `view` here, and that is the contract speaking rather than an omission: a search
+    /// reaches every card the user has, on whatever shelf it happens to sit. What comes back is one
+    /// list plus the ids of the cards the words are literally *in* — the rest are what the embedding
+    /// says the question is *about*, which is a different claim and the caller is told which is which.
+    ///
+    /// `q` is `minLength: 1`. An empty question is not asked.
+    public func search(query: String) async throws -> (cards: [Components.Schemas.Card], exact: [String]) {
+        let response = try await client.getV1Search(query: .init(q: query))
+
+        switch response {
+        case .ok(let ok):
+            let found = try ok.body.json
+            return (found.cards, found.exact_ids)
+        case .undocumented(let status, _):
+            throw MyMindClientError.unexpectedStatus(status)
+        }
+    }
+
     /// Makes a card.
     ///
     /// The card comes back *before* it means anything: an id, the type we asked for, whatever the

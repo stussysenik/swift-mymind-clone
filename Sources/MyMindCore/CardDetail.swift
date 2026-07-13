@@ -160,18 +160,24 @@ struct CardDetail: View {
     /// The same moves the tile offers, offered to the card you are actually holding. Sending one
     /// closes this screen — the reducer takes the card off the shelf, and a detail over a card
     /// that is no longer there has nothing left to be about.
+    ///
+    /// A card opened out of a search has none, and so has no menu: a search is a question about the
+    /// whole mind, and its answers are not standing on any shelf to be moved off (D18). Its tags are
+    /// still its own — a tag is a fact about the card, and a move is a sentence about a shelf.
     @ToolbarContentBuilder
     private var moveMenu: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
-            Menu {
-                MoveButtons(card: card.id, moves: store.lifecycle.moves) { move in
-                    store.send(.moved(card.id, move))
+            if !store.moves.isEmpty {
+                Menu {
+                    MoveButtons(card: card.id, moves: store.moves) { move in
+                        store.send(.moved(card.id, move))
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
                 }
-            } label: {
-                Image(systemName: "ellipsis.circle")
+                .accessibilityLabel("Move this card")
+                .accessibilityIdentifier(AccessibilityID.moveMenu)
             }
-            .accessibilityLabel("Move this card")
-            .accessibilityIdentifier(AccessibilityID.moveMenu)
         }
     }
 

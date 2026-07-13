@@ -54,4 +54,9 @@ public enum AccessibilityID {
     public static let moveMenu = "card.detail.move.menu"
     /// Shown only when the server refused a move. The card is back on the shelf; this says why.
     public static let moveFailure = "feed.move.failure"
+
+    /// The offer to take the last move back — shown only once the server has agreed to it, so a
+    /// journey that sees this has proof the write landed.
+    public static let undoToast = "feed.undo.toast"
+    public static let undo = "feed.undo"
 }

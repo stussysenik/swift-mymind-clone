@@ -57,6 +57,14 @@ public struct FeedReducer {
         /// set; this is the app saying out loud that it put it there.
         public var moveFailure: MoveFailure?
 
+        /// The move just made, still takeable back.
+        ///
+        /// Set only once the server has *agreed* to it. "Archived · Undo" is a claim about what the
+        /// backend now holds, and offering to take back a write that may never have happened would
+        /// be offering to take back nothing — undoing an in-flight write would mean cancelling it,
+        /// and cancellation is a request to stop, not a guarantee of silence (D13, D15).
+        public var undo: Undo?
+
         public var examined: Card? {
             examining.flatMap { cards[id: $0] }
         }
@@ -88,11 +96,20 @@ public struct FeedReducer {
         public var index: Int
     }
 
-    /// A move the server would not make, and the card it was about — enough to say which card
-    /// came back and what was being attempted when it did.
-    public struct MoveFailure: Equatable, Sendable {
-        public var id: Card.ID
+    /// A move the server has *confirmed*, still takeable back — the card, where it stood, and what
+    /// was done to it, which is what the toast says out loud.
+    public struct Undo: Equatable, Sendable {
+        public var card: Card
+        public var index: Int
         public var move: Card.Move
+    }
+
+    /// What the server would not do. Two things can fail here and they are not the same news: a
+    /// move the user made, which leaves the card still on the shelf, and a move they took back,
+    /// which leaves it gone again.
+    public enum MoveFailure: Equatable, Sendable {
+        case move(Card.ID, Card.Move)
+        case homecoming(Card.ID)
     }
 
     public enum Action: Equatable {
@@ -103,6 +120,13 @@ public struct FeedReducer {
         case moved(Card.ID, Card.Move)
         /// What became of that move.
         case moveSettled(Card.ID, Card.Move, Settlement)
+        /// The user has taken the last move back.
+        case undoRequested
+        /// The offer has stood long enough. An undo for something you did a while ago is clutter
+        /// rather than mercy — and the shelves are where a card is taken back from after that.
+        case undoExpired
+        /// What became of the homecoming.
+        case undoSettled(Card.ID, Settlement)
         /// A card was opened, or closed. `nil` closes.
         case examining(Card.ID?)
         /// The tags the user has just said this card should have. The whole set, not a delta.
@@ -129,9 +153,15 @@ public struct FeedReducer {
         /// Per card, so an edit to one card never cancels an edit to another.
         case tags(Card.ID)
         case move(Card.ID)
+        case undo
     }
 
+    /// How long the offer stands. Long enough to catch the hand that already knows it was wrong,
+    /// short enough that it is gone before it becomes furniture.
+    static let undoWindow: Duration = .seconds(5)
+
     @Dependency(\.myMindAPI) var api
+    @Dependency(\.continuousClock) var clock
 
     public init() {}
 
@@ -162,7 +192,11 @@ public struct FeedReducer {
                 // load of that shelf will show them the truth of it.
                 state.departing = [:]
                 state.moveFailure = nil
-                return load(lifecycle)
+                // An undo is an offer about the shelf you are standing on. Step off it and there is
+                // nothing left to take back — the card is on another shelf, which is where it is
+                // taken back from now.
+                state.undo = nil
+                return .merge(.cancel(id: CancelID.undo), load(lifecycle))
 
             case let .pageLoaded(.page(cards)):
                 // A page requested before the user archived a card is still carrying that card.
@@ -190,19 +224,81 @@ public struct FeedReducer {
                 state.departing[id] = Departure(card: card, index: index)
                 state.cards.remove(at: index)
 
+                // The offer to take back the *last* move dies the moment another one is made. An
+                // Undo button that puts back a card other than the one that just vanished is a trap.
+                state.undo = nil
+
                 // The card leaves the instant the user says so, because that is the truth they
                 // just made. The request is how the server finds out, not how we do.
-                return .run { [api] send in
-                    try await api.move(id, move)
-                    await send(.moveSettled(id, move, .saved))
-                } catch: { error, send in
-                    guard !MyMindError.isUnauthorized(error) else { return }
-                    await send(.moveSettled(id, move, .refused))
-                }
-                .cancellable(id: CancelID.move(id), cancelInFlight: true)
+                return .merge(
+                    .cancel(id: CancelID.undo),
+                    .run { [api] send in
+                        try await api.move(id, move)
+                        await send(.moveSettled(id, move, .saved))
+                    } catch: { error, send in
+                        guard !MyMindError.isUnauthorized(error) else { return }
+                        await send(.moveSettled(id, move, .refused))
+                    }
+                    .cancellable(id: CancelID.move(id), cancelInFlight: true)
+                )
 
-            case let .moveSettled(id, _, .saved):
-                state.departing[id] = nil
+            case let .moveSettled(id, move, .saved):
+                // Nothing to offer back: the user has left the shelf the card departed from, and
+                // an undo is an offer about a place they are standing.
+                guard let departure = state.departing.removeValue(forKey: id) else { return .none }
+
+                // *Now* the app can say "Archived" and mean it. Not a moment before: the toast is a
+                // claim about what the backend holds, and it waits until the backend has said so.
+                state.undo = Undo(card: departure.card, index: departure.index, move: move)
+
+                return .run { [clock] send in
+                    try await clock.sleep(for: Self.undoWindow)
+                    await send(.undoExpired)
+                }
+                .cancellable(id: CancelID.undo, cancelInFlight: true)
+
+            case .undoExpired:
+                state.undo = nil
+                return .none
+
+            case .undoRequested:
+                guard let undo = state.undo else { return .none }
+                state.undo = nil
+                state.moveFailure = nil
+
+                // Back where it stood, at once — the same optimism the departure had, pointed the
+                // other way.
+                state.cards.insert(undo.card, at: min(undo.index, state.cards.count))
+
+                let id = undo.card.id
+                let homecoming = state.lifecycle.homecoming
+                return .merge(
+                    // The offer has been taken. Letting its clock run on would be an expiry with
+                    // nothing left to expire.
+                    .cancel(id: CancelID.undo),
+                    .run { [api] send in
+                        // What it takes to put a card back on *this* shelf — not the inverse of the
+                        // move, which `restore` cannot express: it clears both marks at once, so a
+                        // card returning to the archive has to come home through the feed.
+                        for move in homecoming { try await api.move(id, move) }
+                        await send(.undoSettled(id, .saved))
+                    } catch: { error, send in
+                        guard !MyMindError.isUnauthorized(error) else { return }
+                        await send(.undoSettled(id, .refused))
+                    }
+                    .cancellable(id: CancelID.move(id), cancelInFlight: true)
+                )
+
+            case .undoSettled(_, .saved):
+                return .none
+
+            case let .undoSettled(id, .refused):
+                // The card never came home. Leaving it on the shelf would be the app showing the
+                // user a card the server does not agree is here — and a half-finished homecoming
+                // (restored, but not re-archived) leaves it in the feed, which is a shelf away and
+                // the next load of that one will show.
+                state.cards.remove(id: id)
+                state.moveFailure = .homecoming(id)
                 return .none
 
             case let .moveSettled(id, move, .refused):
@@ -215,7 +311,7 @@ public struct FeedReducer {
                 // grown the shelf past that index, and the end of it is then the closest to where
                 // it was that the shelf still has.
                 state.cards.insert(departure.card, at: min(departure.index, state.cards.count))
-                state.moveFailure = MoveFailure(id: id, move: move)
+                state.moveFailure = .move(id, move)
                 return .none
 
             case let .tagsEdited(id, tags):

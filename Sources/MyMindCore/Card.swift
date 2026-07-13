@@ -144,6 +144,20 @@ extension Card.Lifecycle {
         }
     }
 
+    /// The words that put a card back on *this* shelf.
+    ///
+    /// Not the inverse of the move that took it away — `restore` clears the archived mark *and*
+    /// the deleted one, so it does not return a card to where it came from, it returns it to the
+    /// feed. Putting a card back on the archive therefore takes two words, and which words those
+    /// are is a fact about the shelf rather than about what was done to the card (design D15).
+    public var homecoming: [Card.Move] {
+        switch self {
+        case .active: [.restore]
+        case .archived: [.restore, .archive]
+        case .deleted: [.trash]
+        }
+    }
+
     /// What the user calls this shelf. `deleted` is the contract's word; nobody has ever
     /// called it that out loud.
     public var title: String {

@@ -349,11 +349,14 @@ struct FeedReducerTests {
 
     @Test("an archived card leaves the shelf at once, and the server is told after")
     func archiveTakesTheCardOffTheShelf() async {
+        let clock = TestClock()
+
         let store = TestStore(
             initialState: FeedReducer.State(cards: [card("a"), card("b")], status: .loaded)
         ) {
             FeedReducer()
         } withDependencies: {
+            $0.continuousClock = clock
             $0.myMindAPI.move = { id, move in
                 #expect(id == "a")
                 #expect(move == .archive)
@@ -367,7 +370,13 @@ struct FeedReducerTests {
         }
         await store.receive(.moveSettled("a", .archive, .saved)) {
             $0.departing = [:]
+            // Only now — with the server's word in hand — does the app claim the card is archived
+            // and offer to take it back.
+            $0.undo = FeedReducer.Undo(card: card("a"), index: 0, move: .archive)
         }
+
+        await clock.advance(by: FeedReducer.undoWindow)
+        await store.receive(.undoExpired) { $0.undo = nil }
     }
 
     @Test("a refused move puts the card back where it stood, and says so")
@@ -392,8 +401,172 @@ struct FeedReducerTests {
         await store.receive(.moveSettled("b", .trash, .refused)) {
             $0.cards = [card("a"), card("b"), card("c")]
             $0.departing = [:]
-            $0.moveFailure = FeedReducer.MoveFailure(id: "b", move: .trash)
+            $0.moveFailure = .move("b", .trash)
         }
+
+        #expect(
+            store.state.undo == nil,
+            "The app offered to undo a move the server never made — an offer to take back nothing."
+        )
+    }
+
+    @Test("undo puts the card back on the shelf it left, whatever that takes")
+    func undoIsTheShelfsHomecoming() async {
+        let clock = TestClock()
+        let told = LockIsolated<[Card.Move]>([])
+
+        let store = TestStore(
+            initialState: FeedReducer.State(
+                lifecycle: .archived,
+                cards: [card("a"), card("b")],
+                status: .loaded
+            )
+        ) {
+            FeedReducer()
+        } withDependencies: {
+            $0.continuousClock = clock
+            $0.myMindAPI.move = { _, move in told.withValue { $0.append(move) } }
+        }
+
+        // Trashed off the *archive*. `restore` alone would not put this card back: it clears the
+        // deleted mark and the archived one together, and the card would land in the feed — a
+        // shelf it was never on.
+        await store.send(.moved("a", .trash)) {
+            $0.cards = [card("b")]
+            $0.departing = ["a": FeedReducer.Departure(card: card("a"), index: 0)]
+        }
+        await store.receive(.moveSettled("a", .trash, .saved)) {
+            $0.departing = [:]
+            $0.undo = FeedReducer.Undo(card: card("a"), index: 0, move: .trash)
+        }
+
+        await store.send(.undoRequested) {
+            $0.undo = nil
+            $0.cards = [card("a"), card("b")]
+        }
+        await store.receive(.undoSettled("a", .saved))
+
+        #expect(
+            told.value == [.trash, .restore, .archive],
+            "The card did not come home through the feed — the only road back to the archive the contract has."
+        )
+    }
+
+    @Test("an undo the server refuses takes the card away again")
+    func refusedUndoRemovesTheCardAgain() async {
+        let clock = TestClock()
+
+        let store = TestStore(
+            initialState: FeedReducer.State(cards: [card("a")], status: .loaded)
+        ) {
+            FeedReducer()
+        } withDependencies: {
+            $0.continuousClock = clock
+            // The archive lands. The way back does not.
+            $0.myMindAPI.move = { _, move in
+                guard move == .restore else { return }
+                throw URLError(.networkConnectionLost)
+            }
+        }
+
+        await store.send(.moved("a", .archive)) {
+            $0.cards = []
+            $0.departing = ["a": FeedReducer.Departure(card: card("a"), index: 0)]
+        }
+        await store.receive(.moveSettled("a", .archive, .saved)) {
+            $0.departing = [:]
+            $0.undo = FeedReducer.Undo(card: card("a"), index: 0, move: .archive)
+        }
+
+        await store.send(.undoRequested) {
+            $0.undo = nil
+            $0.cards = [card("a")]
+        }
+        await store.receive(.undoSettled("a", .refused)) {
+            // The card never came home. Leaving it in the feed would be the app showing the user a
+            // card the server says is in the archive.
+            $0.cards = []
+            $0.moveFailure = .homecoming("a")
+        }
+    }
+
+    @Test("the offer to take back the last move dies the moment another is made")
+    func aNewMoveBuriesTheOldOffer() async {
+        let clock = TestClock()
+
+        let store = TestStore(
+            initialState: FeedReducer.State(cards: [card("a"), card("b")], status: .loaded)
+        ) {
+            FeedReducer()
+        } withDependencies: {
+            $0.continuousClock = clock
+            $0.myMindAPI.move = { _, _ in }
+        }
+
+        await store.send(.moved("a", .archive)) {
+            $0.cards = [card("b")]
+            $0.departing = ["a": FeedReducer.Departure(card: card("a"), index: 0)]
+        }
+        await store.receive(.moveSettled("a", .archive, .saved)) {
+            $0.departing = [:]
+            $0.undo = FeedReducer.Undo(card: card("a"), index: 0, move: .archive)
+        }
+
+        // A second card archived while the first offer still stands. An Undo button that puts back
+        // a card other than the one that just vanished is a trap, so the old offer goes at once —
+        // not when the new one is confirmed.
+        await store.send(.moved("b", .archive)) {
+            $0.cards = []
+            $0.undo = nil
+            $0.departing = ["b": FeedReducer.Departure(card: card("b"), index: 0)]
+        }
+        await store.receive(.moveSettled("b", .archive, .saved)) {
+            $0.departing = [:]
+            $0.undo = FeedReducer.Undo(card: card("b"), index: 0, move: .archive)
+        }
+
+        // And the first card's expiry does not come back to close the second card's offer: the
+        // clock was restarted with it.
+        await clock.advance(by: FeedReducer.undoWindow)
+        await store.receive(.undoExpired) { $0.undo = nil }
+    }
+
+    @Test("no offer is made about a shelf the user has walked off")
+    func leavingTheShelfWithdrawsTheOffer() async {
+        let write = TestClock()
+        let clock = TestClock()
+
+        let store = TestStore(
+            initialState: FeedReducer.State(cards: [card("a")], status: .loaded)
+        ) {
+            FeedReducer()
+        } withDependencies: {
+            $0.continuousClock = clock
+            $0.myMindAPI.cards = { _, _, _ in [] }
+            $0.myMindAPI.move = { _, _ in try await write.sleep(for: .seconds(1)) }
+        }
+
+        await store.send(.moved("a", .archive)) {
+            $0.cards = []
+            $0.departing = ["a": FeedReducer.Departure(card: card("a"), index: 0)]
+        }
+        await store.send(.lifecycleSelected(.deleted)) {
+            $0.lifecycle = .deleted
+            $0.status = .loading
+            $0.departing = [:]
+        }
+        await store.receive(.pageLoaded(.page([]))) { $0.status = .loaded }
+
+        // The write lands — the archive really happened, and walking away was never a change of
+        // mind about it. But an undo is an offer about the shelf you are standing on, and the user
+        // is standing on the trash. The archived shelf is where that card is taken back from now.
+        await write.advance(by: .seconds(1))
+        await store.receive(.moveSettled("a", .archive, .saved))
+
+        #expect(
+            store.state.undo == nil,
+            "A toast offered to undo a move on a shelf the user had already left."
+        )
     }
 
     @Test("a page still carrying an archived card does not put it back")
@@ -403,12 +576,14 @@ struct FeedReducerTests {
         // honestly, and wrongly. `cards` cannot dedupe this away: the card is not *in* `cards`,
         // which is the whole point of it having departed.
         let write = TestClock()
+        let clock = TestClock()
 
         let store = TestStore(
             initialState: FeedReducer.State(cards: [card("a"), card("b")], status: .loaded)
         ) {
             FeedReducer()
         } withDependencies: {
+            $0.continuousClock = clock
             $0.myMindAPI.cards = { _, _, _ in [card("a"), card("b")] }
             $0.myMindAPI.move = { _, _ in try await write.sleep(for: .seconds(1)) }
         }
@@ -430,7 +605,13 @@ struct FeedReducerTests {
         )
 
         await write.advance(by: .seconds(1))
-        await store.receive(.moveSettled("a", .archive, .saved)) { $0.departing = [:] }
+        await store.receive(.moveSettled("a", .archive, .saved)) {
+            $0.departing = [:]
+            $0.undo = FeedReducer.Undo(card: card("a"), index: 0, move: .archive)
+        }
+
+        await clock.advance(by: FeedReducer.undoWindow)
+        await store.receive(.undoExpired) { $0.undo = nil }
     }
 
     @Test("a refusal about a shelf the user has left changes nothing")
@@ -481,11 +662,14 @@ struct FeedReducerTests {
 
     @Test("restoring from the trash is the only move that shelf offers")
     func theTrashOffersOnlyRestore() async {
+        let clock = TestClock()
+
         let store = TestStore(
             initialState: FeedReducer.State(lifecycle: .deleted, cards: [card("a")], status: .loaded)
         ) {
             FeedReducer()
         } withDependencies: {
+            $0.continuousClock = clock
             $0.myMindAPI.move = { _, move in #expect(move == .restore) }
         }
 
@@ -497,16 +681,25 @@ struct FeedReducerTests {
             $0.cards = []
             $0.departing = ["a": FeedReducer.Departure(card: card("a"), index: 0)]
         }
-        await store.receive(.moveSettled("a", .restore, .saved)) { $0.departing = [:] }
+        await store.receive(.moveSettled("a", .restore, .saved)) {
+            $0.departing = [:]
+            $0.undo = FeedReducer.Undo(card: card("a"), index: 0, move: .restore)
+        }
+
+        await clock.advance(by: FeedReducer.undoWindow)
+        await store.receive(.undoExpired) { $0.undo = nil }
     }
 
     @Test("a card that leaves the shelf takes its open detail with it")
     func movingTheOpenCardClosesIt() async {
+        let clock = TestClock()
+
         let store = TestStore(
             initialState: FeedReducer.State(cards: [card("a")], status: .loaded, examining: "a")
         ) {
             FeedReducer()
         } withDependencies: {
+            $0.continuousClock = clock
             $0.myMindAPI.move = { _, _ in }
         }
 
@@ -516,6 +709,12 @@ struct FeedReducerTests {
             $0.examining = nil
             $0.departing = ["a": FeedReducer.Departure(card: card("a"), index: 0)]
         }
-        await store.receive(.moveSettled("a", .archive, .saved)) { $0.departing = [:] }
+        await store.receive(.moveSettled("a", .archive, .saved)) {
+            $0.departing = [:]
+            $0.undo = FeedReducer.Undo(card: card("a"), index: 0, move: .archive)
+        }
+
+        await clock.advance(by: FeedReducer.undoWindow)
+        await store.receive(.undoExpired) { $0.undo = nil }
     }
 }

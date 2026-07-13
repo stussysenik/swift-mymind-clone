@@ -185,6 +185,42 @@ final class StorefrontJourneys: XCTestCase {
         )
     }
 
+    /// An archive, taken back.
+    ///
+    /// The offer to undo is itself the proof the archive happened: the toast is not optimistic — it
+    /// appears only once the backend has agreed to the move (D15) — so a journey that sees it, taps
+    /// Undo, and finds the card back in the feed has watched the whole loop go out to the server
+    /// and come home. The last assertion asks the backend anyway, because "back on screen" is a
+    /// claim the app is perfectly capable of making on its own.
+    func testTakingBackAnArchive() async throws {
+        let active = try await Fixture.cards(on: "active")
+        let card = try XCTUnwrap(active.first, "Nothing is seeded; run Scripts/seed-test-data.sh.")
+
+        let app = XCUIApplication.launchedOnStorefront()
+        XCTAssertTrue(app.element(AccessibilityID.feedGrid).waitForExistence(timeout: 15))
+
+        let tile = app.element(AccessibilityID.card(card.id))
+        XCTAssertTrue(tile.waitForExistence(timeout: 10))
+        tile.press(forDuration: 1)
+        app.element(AccessibilityID.move(card.id, .archive)).tap()
+
+        XCTAssertTrue(
+            app.element(AccessibilityID.undoToast).waitForExistence(timeout: 10),
+            "Nothing offered to take the archive back — so the backend never confirmed it."
+        )
+        app.element(AccessibilityID.undo).tap()
+
+        XCTAssertTrue(
+            app.element(AccessibilityID.card(card.id)).waitForExistence(timeout: 10),
+            "The card did not come back to the feed it was taken out of."
+        )
+        try await assertBackendEventually(
+            keeps: card.id,
+            on: "active",
+            "The card is back on screen but the backend still holds it in the archive."
+        )
+    }
+
     /// The backend, asked independently, and given a moment: the write is optimistic, so the app
     /// is ahead of the server by design and a first read can honestly be too early.
     private func assertBackendEventually(

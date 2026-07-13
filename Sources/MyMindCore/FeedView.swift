@@ -21,6 +21,7 @@ struct FeedView: View {
     @State private var prefetch = CardImagePrefetcher()
 
     @Environment(\.displayScale) private var scale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(MediaMemory.self) private var memory
 
     private static let columnCount = 2
@@ -39,6 +40,8 @@ struct FeedView: View {
             content
                 .navigationTitle(store.lifecycle.title)
                 .toolbar { shelfMenu }
+                .overlay(alignment: .bottom) { toast }
+                .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.85), value: store.undo)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .examining(
@@ -92,7 +95,7 @@ struct FeedView: View {
             // the app admitting the optimism was wrong, rather than letting the card reappear
             // with no explanation for why it ever left.
             if let refused = store.moveFailure {
-                Banner(text: refused.move.failure)
+                Banner(text: refused.message)
                     .accessibilityIdentifier(AccessibilityID.moveFailure)
                     .padding(.horizontal, CardMetrics.gutter)
             }
@@ -156,6 +159,16 @@ struct FeedView: View {
         // A shelf we have left is not worth another byte, and neither is a feed off screen.
         .onChange(of: store.lifecycle) { prefetch.stop() }
         .onDisappear { prefetch.stop() }
+    }
+
+    @ViewBuilder
+    private var toast: some View {
+        if let undo = store.undo {
+            UndoToast(move: undo.move) { store.send(.undoRequested) }
+                .padding(.horizontal, CardMetrics.gutter)
+                .padding(.bottom, 12)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
     }
 
     @ToolbarContentBuilder
@@ -293,6 +306,35 @@ struct MoveButtons: View {
     }
 }
 
+/// What just happened, and the way to take it back.
+///
+/// It appears only once the server has agreed to the move — an offer to undo a write that may
+/// never have happened is an offer to undo nothing (D15) — and it leaves on its own, because an
+/// undo you have to dismiss is a chore rather than a mercy.
+private struct UndoToast: View {
+    let move: Card.Move
+    let undo: () -> Void
+
+    var body: some View {
+        HStack(spacing: 16) {
+            Text(move.past)
+                .font(.callout)
+            Button("Undo", action: undo)
+                .font(.callout.weight(.semibold))
+                .accessibilityIdentifier(AccessibilityID.undo)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .background(.thinMaterial, in: Capsule())
+        .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+        // A container, not a leaf: an identifier on a plain `HStack` propagates down and paints
+        // over the identifiers its children already have — which would take the Undo button's own
+        // name off it, and with it the only way anything has of pressing the button.
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(AccessibilityID.undoToast)
+    }
+}
+
 /// The press trail.
 ///
 /// The card answers *under the finger* — it scales while held and releases when let go, so the
@@ -395,6 +437,27 @@ extension Card.Move {
         case .archive: "Couldn't archive that card. It's still here."
         case .trash: "Couldn't move that card to the trash. It's still here."
         case .restore: "Couldn't restore that card. It hasn't moved."
+        }
+    }
+
+    /// What the toast says the app just did. Past tense, and only ever said after the server has
+    /// agreed to it — this is a report, not a hope.
+    var past: String {
+        switch self {
+        case .archive: "Archived"
+        case .trash: "Moved to Trash"
+        case .restore: "Restored"
+        }
+    }
+}
+
+extension FeedReducer.MoveFailure {
+    /// A move that failed leaves the card where it was; a homecoming that failed takes it away
+    /// again. The user is owed the difference — they are looking at a different shelf in each case.
+    var message: String {
+        switch self {
+        case let .move(_, move): move.failure
+        case .homecoming: "Couldn't put that card back."
         }
     }
 }

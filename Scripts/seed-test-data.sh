@@ -75,6 +75,12 @@ ensure_card() { # ensure_card TITLE TYPE TAGS_JSON BODY_JSON -> prints id
       "$(jq -cn --arg t "$title" --arg ty "$type" --argjson e "$extra" '$e + {title: $t, type: $ty}')" |
       jq -r '.id // .card.id // empty')
     [[ -n "$id" ]] || { echo "✗ could not create '${title}'" >&2; exit 1; }
+  else
+    # Found, but not necessarily where it belongs. A journey that archives a card and dies before
+    # restoring it leaves that card on another shelf forever, and a run that merely *found* it
+    # there would quietly hand the next journey a feed with a card missing from it. Every card
+    # this script names is an active card; the two that are not say so for themselves below.
+    api POST "/v1/cards/${id}/restore" >/dev/null
   fi
 
   # Tags are not a create-time field in the contract; they arrive by update.

@@ -105,3 +105,31 @@ Per-medium zoom with total visual observability (pinch/pan to real resolution,
 zoom navigation transition from the very tile touched, interruptible
 drag-to-dismiss with velocity handed in) is a **requirement**, not a polish pass
 deferred to §8. See `specs/media/spec.md`.
+
+## D12. The card is the surface; the medium is within it
+Tapping a tile opens the **card**, not its picture. Before the detail existed the
+tile opened the media viewer directly, which was defensible while media was all
+there was — but it left text-only cards dead to the touch, and it put the medium
+where the card belongs. The nesting is now the honest one: the tile grows into the
+card (zoom transition from the tile), and the medium inside the card grows into the
+viewer (zoom transition from the medium). Both surfaces keep their transition, every
+card is openable, and the medium opens from the thing it is actually part of.
+
+## D13. Optimistic writes anchor on the server's last word
+An optimistic edit puts the user's truth on screen immediately and tells the server
+afterwards. Two rules make that honest rather than merely fast:
+
+1. **A rollback returns the card to what the backend last *confirmed*** — not to
+   whatever the card showed a moment ago, which may itself be an optimistic guess
+   the backend never saw. The anchor starts as the card the shelf handed us (already
+   server truth) and moves forward only on a confirmed write.
+2. **A settlement carries the set it is about.** A failure that arrives after the
+   user has typed past it is news about a set the card has already moved on from,
+   and it changes nothing — the edit that superseded it reports its own fate.
+   Cancellation is a request to stop, not a guarantee of silence, so the guard is in
+   the reducer rather than in the effect's lifetime.
+
+What remains genuinely unknowable: a cancelled request may already have landed
+server-side, leaving the anchor one step staler than the truth. That self-corrects on
+the next load of the shelf, and no amount of client-side bookkeeping can do better
+without a re-read the contract does not make worth its round trip.

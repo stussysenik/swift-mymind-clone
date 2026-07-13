@@ -26,6 +26,11 @@ public struct MyMindAPIClient: Sendable {
         _ offset: Int
     ) async throws -> [Card]
 
+    /// The card's tags, as the user has just said they should be. A replacement, not a delta —
+    /// which is what the contract offers, and what makes a burst of edits converge on the last
+    /// one instead of on whichever request happened to land last.
+    public var updateTags: @Sendable (_ id: Card.ID, _ tags: [String]) async throws -> Void
+
     /// Fires when the backend rejects our token. The middleware has already cleared it
     /// by the time this arrives — the app's only job is to stop pretending it has a
     /// session. Coalesced to the newest event: a burst of concurrent 401s is still one
@@ -54,6 +59,7 @@ extension MyMindAPIClient: DependencyKey {
                 try await client.cards(view: lifecycle.wire, limit: limit, offset: offset)
                     .map(Card.init)
             },
+            updateTags: { try await client.updateTags(id: $0, tags: $1) },
             unauthorizedEvents: { events }
         )
     }()

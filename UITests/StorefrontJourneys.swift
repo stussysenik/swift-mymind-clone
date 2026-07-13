@@ -53,6 +53,95 @@ final class StorefrontJourneys: XCTestCase {
         }
     }
 
+    /// A tag typed into an open card reaches the user's actual mind.
+    ///
+    /// The assertion that matters is the last one: not that a chip appeared — optimism would put a
+    /// chip there whether or not the write ever left the device — but that the backend, asked
+    /// independently, now says the card has it.
+    func testTaggingACardReachesTheBackend() async throws {
+        let active = try await Fixture.cards(on: "active")
+        let card = try XCTUnwrap(active.first, "Nothing is seeded; run Scripts/seed-test-data.sh.")
+
+        // Unique per run: the fixture backend keeps what previous runs wrote, and a tag the card
+        // already had would make this test pass without a single byte crossing the wire.
+        let tag = "journey\(UInt64(Date().timeIntervalSince1970))"
+
+        let app = XCUIApplication.launchedOnStorefront()
+        XCTAssertTrue(app.element(AccessibilityID.feedGrid).waitForExistence(timeout: 15))
+
+        app.element(AccessibilityID.card(card.id)).tap()
+        XCTAssertTrue(
+            app.element(AccessibilityID.cardDetail).waitForExistence(timeout: 10),
+            "Tapping a card did not open it."
+        )
+
+        let field = app.element(AccessibilityID.tagField)
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("\(tag)\n")
+
+        XCTAssertTrue(
+            app.element(AccessibilityID.tag(tag)).waitForExistence(timeout: 5),
+            "The tag never appeared on the card the user typed it into."
+        )
+        XCTAssertFalse(
+            app.element(AccessibilityID.tagFailure).exists,
+            "The write was refused; the optimistic tag has been rolled back."
+        )
+
+        try await assertBackendEventually(
+            holds: tag,
+            on: card.id,
+            "The tag is on screen but not in the user's mind — the optimism was never made true."
+        )
+    }
+
+    /// The medium opens out of the card, and closes back into it.
+    ///
+    /// The transition and the gestures are not a screenshot's to prove; what a journey can prove is
+    /// that the surface the gestures live on is reachable, real, and leaves when asked.
+    func testOpeningAMediumFromTheCard() async throws {
+        let active = try await Fixture.cards(on: "active")
+        let card = try XCTUnwrap(
+            active.first { $0.imageURL != nil },
+            "No seeded active card carries a medium; this journey would prove nothing."
+        )
+
+        let app = XCUIApplication.launchedOnStorefront()
+        XCTAssertTrue(app.element(AccessibilityID.feedGrid).waitForExistence(timeout: 15))
+
+        app.element(AccessibilityID.card(card.id)).tap()
+        XCTAssertTrue(app.element(AccessibilityID.cardDetail).waitForExistence(timeout: 10))
+
+        app.element(AccessibilityID.cardDetailMedium).tap()
+        XCTAssertTrue(
+            app.element(AccessibilityID.mediaViewer).waitForExistence(timeout: 10),
+            "The medium did not open into the viewer."
+        )
+
+        app.element(AccessibilityID.mediaViewerClose).tap()
+        XCTAssertTrue(
+            app.element(AccessibilityID.cardDetail).waitForExistence(timeout: 5),
+            "Closing the medium did not put the user back on the card it belongs to."
+        )
+    }
+
+    /// The backend, asked independently, and given a moment: the write is optimistic, so the app
+    /// is ahead of the server by design and a first read can honestly be too early.
+    private func assertBackendEventually(
+        holds tag: String,
+        on id: String,
+        _ message: String,
+        deadline: Int = 10
+    ) async throws {
+        for _ in 0..<deadline {
+            let cards = try await Fixture.cards(on: "active")
+            if cards.first(where: { $0.id == id })?.tags.contains(tag) == true { return }
+            try await Task.sleep(for: .seconds(1))
+        }
+        XCTFail(message)
+    }
+
     /// Switching shelves goes to the backend, not to a client-side filter over cards we
     /// already had: the archived card is one the active feed never held.
     func testArchivedShelfShowsWhatTheFeedDoesNot() async throws {

@@ -150,7 +150,166 @@ struct FeedReducerTests {
         await store.send(.lifecycleSelected(.active))
     }
 
-    @Test("the medium being examined is the card in the feed, not a copy of it")
+    @Test("a tag is on the card the instant it is typed, and the server is told afterwards")
+    func tagAppearsBeforeTheServerAgrees() async {
+        let told = LockIsolated<[String]?>(nil)
+
+        let store = TestStore(
+            initialState: FeedReducer.State(cards: [card("a")], status: .loaded)
+        ) {
+            FeedReducer()
+        } withDependencies: {
+            $0.myMindAPI.updateTags = { id, tags in
+                #expect(id == "a")
+                told.setValue(tags)
+            }
+        }
+
+        await store.send(.tagsEdited("a", ["swift"])) {
+            // On the card now — not once a round trip agrees it may be.
+            $0.cards[id: "a"]?.tags = ["swift"]
+            // And the tagless card it was is kept, because that is what a failure goes back to.
+            $0.agreed = ["a": []]
+        }
+        await store.receive(.tagsSettled("a", ["swift"], .saved)) {
+            // The server has agreed to this set, so this set is now the one a later failure
+            // would fall back to.
+            $0.agreed = ["a": ["swift"]]
+        }
+
+        #expect(told.value == ["swift"], "The whole set is sent, not a delta.")
+    }
+
+    @Test("a refused tag comes back off the card, and the app says so")
+    func refusedTagRollsBack() async {
+        let store = TestStore(
+            initialState: FeedReducer.State(
+                cards: [Card(id: "a", kind: .note, tags: ["swift"])],
+                status: .loaded
+            )
+        ) {
+            FeedReducer()
+        } withDependencies: {
+            $0.myMindAPI.updateTags = { _, _ in throw URLError(.cannotConnectToHost) }
+        }
+
+        await store.send(.tagsEdited("a", ["swift", "tca"])) {
+            $0.cards[id: "a"]?.tags = ["swift", "tca"]
+            $0.agreed = ["a": ["swift"]]
+        }
+        await store.receive(.tagsSettled("a", ["swift", "tca"], .refused)) {
+            // Back to what the server actually holds. A tag left on screen that the user's mind
+            // does not have is the app lying about what it saved.
+            $0.cards[id: "a"]?.tags = ["swift"]
+            $0.agreed = [:]
+            $0.tagFailure = "a"
+        }
+    }
+
+    @Test("a failure the user has already typed past is not allowed to undo them")
+    func staleRefusalDoesNotUndoTheNewerEdit() async {
+        // A write that hangs, so the second edit lands while the first is genuinely in flight.
+        let hang = TestClock()
+
+        let store = TestStore(
+            initialState: FeedReducer.State(
+                cards: [Card(id: "a", kind: .note, tags: ["swift"])],
+                status: .loaded
+            )
+        ) {
+            FeedReducer()
+        } withDependencies: {
+            $0.myMindAPI.updateTags = { _, _ in
+                try await hang.sleep(for: .seconds(1))
+                throw URLError(.timedOut)
+            }
+        }
+
+        await store.send(.tagsEdited("a", ["swift", "tca"])) {
+            $0.cards[id: "a"]?.tags = ["swift", "tca"]
+            $0.agreed = ["a": ["swift"]]
+        }
+        // A second edit before the first has settled. It does not re-anchor: `["swift", "tca"]` is
+        // a value the server has never seen, and falling back to it would strand the user on a
+        // fiction.
+        await store.send(.tagsEdited("a", ["swift", "tca", "grid"])) {
+            $0.cards[id: "a"]?.tags = ["swift", "tca", "grid"]
+        }
+
+        // The first write's refusal, arriving anyway — cancellation is a request to stop, not a
+        // guarantee of silence, and a failure that lost the race to a keystroke still gets to
+        // speak. It is news about a set the card has already moved past, so it must change nothing.
+        await store.send(.tagsSettled("a", ["swift", "tca"], .refused))
+        #expect(
+            store.state.cards[id: "a"]?.tags == ["swift", "tca", "grid"],
+            "A superseded write's failure reached back and undid the edit that replaced it."
+        )
+        #expect(store.state.tagFailure == nil, "The user was blamed for a write they had already replaced.")
+
+        // The edit they are actually waiting on speaks for itself — and *that* is what takes them
+        // back to the server's last word.
+        await hang.advance(by: .seconds(1))
+        await store.receive(.tagsSettled("a", ["swift", "tca", "grid"], .refused)) {
+            $0.cards[id: "a"]?.tags = ["swift"]
+            $0.agreed = [:]
+            $0.tagFailure = "a"
+        }
+    }
+
+    @Test("trying again clears the complaint about the last try")
+    func retryClearsTheFailure() async {
+        // The first write fails, the second succeeds — a flaky connection, which is the only
+        // reason a retry is a thing a user ever does.
+        let refusals = LockIsolated(1)
+
+        let store = TestStore(
+            initialState: FeedReducer.State(cards: [card("a")], status: .loaded)
+        ) {
+            FeedReducer()
+        } withDependencies: {
+            $0.myMindAPI.updateTags = { _, _ in
+                guard refusals.withValue({ $0 -= 1; return $0 }) < 0 else {
+                    throw URLError(.networkConnectionLost)
+                }
+            }
+        }
+
+        await store.send(.tagsEdited("a", ["swift"])) {
+            $0.cards[id: "a"]?.tags = ["swift"]
+            $0.agreed = ["a": []]
+        }
+        await store.receive(.tagsSettled("a", ["swift"], .refused)) {
+            $0.cards[id: "a"]?.tags = []
+            $0.agreed = [:]
+            $0.tagFailure = "a"
+        }
+
+        await store.send(.tagsEdited("a", ["swift"])) {
+            $0.cards[id: "a"]?.tags = ["swift"]
+            $0.agreed = ["a": []]
+            // The user is trying again; a red line about the try before it is now just noise.
+            $0.tagFailure = nil
+        }
+        await store.receive(.tagsSettled("a", ["swift"], .saved)) {
+            $0.agreed = ["a": ["swift"]]
+        }
+    }
+
+    @Test("a set the card already has is not a write")
+    func unchangedTagsAreInert() async {
+        let store = TestStore(
+            initialState: FeedReducer.State(
+                cards: [Card(id: "a", kind: .note, tags: ["swift"])],
+                status: .loaded
+            )
+        ) {
+            FeedReducer()
+        }
+        // `updateTags` is unimplemented: were this to reach the network, the test would fail on it.
+        await store.send(.tagsEdited("a", ["swift"]))
+    }
+
+    @Test("the card being examined is the card in the feed, not a copy of it")
     func examinedCardIsTheLiveOne() async {
         let store = TestStore(
             initialState: FeedReducer.State(cards: [card("a"), card("b")], status: .loaded)

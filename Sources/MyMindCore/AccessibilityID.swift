@@ -19,7 +19,22 @@ public enum AccessibilityID {
     /// that id, so it can assert on *that* card rather than on "some card".
     public static func card(_ id: String) -> String { "feed.card.\(id)" }
 
-    /// A medium, opened. The viewer itself and the way out of it.
+    /// A card, opened. The detail itself, the medium within it that opens the viewer, and the
+    /// link out to wherever the card came from.
+    public static let cardDetail = "card.detail"
+    public static let cardDetailClose = "card.detail.close"
+    public static let cardDetailMedium = "card.detail.medium"
+    public static let cardDetailLink = "card.detail.link"
+
+    /// The tag editor: the field that adds one, each tag that is there, and the way to take one
+    /// off. Addressed by the tag itself, so a journey asserts on *the tag it typed*.
+    public static let tagField = "card.detail.tag.field"
+    public static func tag(_ name: String) -> String { "card.detail.tag.\(name)" }
+    public static func tagRemove(_ name: String) -> String { "card.detail.tag.remove.\(name)" }
+    /// Shown only when the server refused an edit — the one moment the optimism was wrong.
+    public static let tagFailure = "card.detail.tag.failure"
+
+    /// A medium, examined. The viewer itself and the way out of it.
     public static let mediaViewer = "media.viewer"
     public static let mediaViewerClose = "media.viewer.close"
 

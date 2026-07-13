@@ -25,13 +25,18 @@ are implemented first; this change consumes them.
 - [ ] 3.2b Follow-up, backend: emit a media hash + dimensions at enrichment so a client can paint
       a blur *before the first byte* and lay out media it has never seen. Contract change to
       mymind-api — out of scope for this client change, recorded so it is not forgotten.
-- [ ] 3.3 Media viewer: zoom navigation transition from the tapped tile (`.matchedTransitionSource`),
-      pinch/pan to real resolution, double-tap zoom, interruptible drag-to-dismiss with velocity
-      handed in (spec: media / total visual observability)
-- [ ] 3.3a Visual indicative trails: pressed (scale + haptic, tracking the touch), hover (pointer
+- [x] 3.3 Media viewer: zoom navigation transition (`.matchedTransitionSource`), pinch/pan to real
+      resolution, double-tap zoom, interruptible drag-to-dismiss with velocity handed in
+      (spec: media / total visual observability). The medium now grows out of the *card* rather
+      than the tile — see 3.3b and design D12.
+- [x] 3.3a Visual indicative trails: pressed (scale + haptic, tracking the touch), hover (pointer
       devices), focus ring on the card's own geometry — the affordance trail carried over from the
       Redwood/Next.js surface (design D11)
-- [ ] 3.3b Card detail: full content, url, type metadata, inline tag edit (optimistic PATCH + rollback)
+- [x] 3.3b Card detail: full content, url, type metadata, inline tag edit (optimistic PATCH +
+      rollback anchored on the server's last word, D13). Tapping a tile opens the card, not its
+      picture (D12) — so a text-only card is openable, and the medium opens from within the card
+      it belongs to. Journeys: a tag typed on screen is read back from the backend independently;
+      the medium opens into the viewer and closes back onto the card.
 - [ ] 3.4 Archive/restore/delete swipe actions; Archived and Trash views
 
 ## 4. Capture (verify: URL save shows enriching → enriched in place, no refresh)

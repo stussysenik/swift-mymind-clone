@@ -30,10 +30,22 @@ public struct FeedReducer {
         public var cards: IdentifiedArrayOf<Card>
         public var status: Status
 
-        /// The medium the user is examining. State, not a view's private business: what you are
+        /// The card the user has open. State, not a view's private business: what you are
         /// looking at is a fact about the app, and the card it points at is the one in `cards` —
         /// so a card that is edited while open is edited *while open*.
         public var examining: Card.ID?
+
+        /// The server's last word on a card's tags, for the cards we have written to.
+        ///
+        /// This is what an optimistic edit rolls back *to*, and the reason it is the server's last
+        /// word rather than the card's is that the card's may itself be a guess the server has
+        /// never seen. It starts as the card the shelf handed us — already server truth — and only
+        /// ever moves forward when a write comes back confirmed.
+        public var agreed: [Card.ID: [String]] = [:]
+
+        /// The card whose tags the server refused. Cleared the moment the user tries again —
+        /// a stale complaint about an edit that has since been retried is noise.
+        public var tagFailure: Card.ID?
 
         public var examined: Card? {
             examining.flatMap { cards[id: $0] }
@@ -64,8 +76,13 @@ public struct FeedReducer {
         case task
         case lifecycleSelected(Card.Lifecycle)
         case pageLoaded(Outcome)
-        /// A medium was opened, or closed. `nil` closes.
+        /// A card was opened, or closed. `nil` closes.
         case examining(Card.ID?)
+        /// The tags the user has just said this card should have. The whole set, not a delta.
+        case tagsEdited(Card.ID, [String])
+        /// What became of the write of *these* tags. Carrying the set is what lets a settlement
+        /// that arrives about a set the card has already moved past be recognised as stale news.
+        case tagsSettled(Card.ID, [String], Settlement)
     }
 
     public enum Outcome: Equatable, Sendable {
@@ -73,7 +90,18 @@ public struct FeedReducer {
         case failed(Failure)
     }
 
-    private enum CancelID { case load }
+    /// What became of a write. There is nothing to carry back from a success — the card we
+    /// already show *is* the card the server now holds.
+    public enum Settlement: Equatable, Sendable {
+        case saved
+        case refused
+    }
+
+    private enum CancelID: Hashable {
+        case load
+        /// Per card, so an edit to one card never cancels an edit to another.
+        case tags(Card.ID)
+    }
 
     @Dependency(\.myMindAPI) var api
 
@@ -108,6 +136,56 @@ public struct FeedReducer {
 
             case let .pageLoaded(.failed(failure)):
                 state.status = .failed(failure)
+                return .none
+
+            case let .tagsEdited(id, tags):
+                guard let card = state.cards[id: id], card.tags != tags else { return .none }
+
+                // The first write to a card anchors on the card as the server handed it to us —
+                // which is, by definition, what the server last agreed its tags were. Later writes
+                // do not re-anchor here: they advance the anchor only when the server *confirms*
+                // them, below.
+                if state.agreed[id] == nil { state.agreed[id] = card.tags }
+                state.tagFailure = nil
+                state.cards[id: id]?.tags = tags
+
+                // The tag is on the card the instant it is typed, because that is the truth the
+                // user just made — the request is how we tell the server about it, not how we
+                // find out whether it happened.
+                return .run { [api] send in
+                    try await api.updateTags(id, tags)
+                    await send(.tagsSettled(id, tags, .saved))
+                } catch: { error, send in
+                    // A 401 is the root's to handle; it is already clearing the session, and a
+                    // rollback on a screen about to be replaced would be a flicker with no reader.
+                    guard !MyMindError.isUnauthorized(error) else { return }
+                    await send(.tagsSettled(id, tags, .refused))
+                }
+                // The tags are a replacement, so a later edit wholly supersedes an earlier one —
+                // there is nothing in the older request worth waiting for. (What we cannot know is
+                // whether a cancelled request had already landed server-side; if it had, our anchor
+                // is one step staler than the truth, and the next load of the shelf corrects it.)
+                .cancellable(id: CancelID.tags(id), cancelInFlight: true)
+
+            case let .tagsSettled(id, tags, .saved):
+                // The server has agreed to *this* set, so this set is what a later failure goes
+                // back to. Confirmation is the only thing that moves the anchor forward.
+                state.agreed[id] = tags
+                return .none
+
+            case let .tagsSettled(id, tags, .refused):
+                // News about a set the card has already moved past — a write the user overtook
+                // before it failed. The edit that superseded it is the one whose fate they are
+                // waiting on, and it will speak for itself.
+                guard state.cards[id: id]?.tags == tags else { return .none }
+
+                // The tag never reached the user's mind. Leaving it on the card would be the app
+                // telling a comfortable lie about what it holds — so the card returns to what the
+                // server actually has, and says out loud that it did.
+                if let agreed = state.agreed.removeValue(forKey: id) {
+                    state.cards[id: id]?.tags = agreed
+                }
+                state.tagFailure = id
                 return .none
             }
         }

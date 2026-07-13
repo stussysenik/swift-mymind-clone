@@ -31,8 +31,8 @@ struct FeedView: View {
     }
 
     /// The namespace the zoom transition matches across: a tile registers itself in it, and the
-    /// viewer grows out of *that* tile rather than appearing from nowhere.
-    @Namespace private var media
+    /// card grows out of *that* tile rather than appearing from nowhere.
+    @Namespace private var cards
 
     var body: some View {
         NavigationStack {
@@ -47,17 +47,10 @@ struct FeedView: View {
                 set: { store.send(.examining($0?.id)) }
             )
         ) { card in
-            if let url = card.imageURL {
-                MediaViewer(
-                    card: card,
-                    url: url,
-                    cellWidth: columnWidth,
-                    namespace: media
-                ) {
-                    store.send(.examining(nil))
-                }
+            // The card is what opens — every card, not only the ones with a picture. The medium
+            // is examined from inside it, which is where the medium actually lives.
+            CardDetail(store: store, presented: card, namespace: cards)
                 .environment(memory)
-            }
         }
         .task { await store.send(.task).finish() }
     }
@@ -121,9 +114,9 @@ struct FeedView: View {
                                 CardTile(card: card, width: columnWidth) {
                                     store.send(.examining(card.id))
                                 }
-                                // Where the medium will grow from. Registered on the tile
-                                // itself, so what opens is visibly the thing that was touched.
-                                .matchedTransitionSource(id: card.id, in: media)
+                                // Where the card will grow from. Registered on the tile itself,
+                                // so what opens is visibly the thing that was touched.
+                                .matchedTransitionSource(id: card.id, in: cards)
                                 // The frontier is wherever a tile last came into being.
                                 // `LazyVStack` only builds tiles near the viewport, so
                                 // this fires exactly where the user is looking.

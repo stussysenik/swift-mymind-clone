@@ -14,6 +14,15 @@ enum Fixture {
     struct Card: Decodable {
         let id: String
         let title: String?
+        let tags: [String]
+        /// Which seeded cards actually carry a medium — so the media journey opens one that has
+        /// something to open, rather than whichever card happened to be first.
+        let imageURL: String?
+
+        enum CodingKeys: String, CodingKey {
+            case id, title, tags
+            case imageURL = "image_url"
+        }
     }
 
     /// What the backend says is on a shelf, read through the same public `/v1` the app

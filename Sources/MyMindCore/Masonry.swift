@@ -12,6 +12,10 @@ enum CardMetrics {
     static let spacing = 8.0
     static let gutter = 12.0
 
+    /// The detail breathes where a tile cannot: it is one card on a whole screen, and the margin
+    /// is what says so.
+    static let detailPadding = 20.0
+
     /// The card's shape. The fill, the clip, the focus ring and the hit area all draw the same
     /// rounded rectangle — a focus ring that doesn't fit the thing it is focusing is worse than
     /// no ring at all.

@@ -102,6 +102,29 @@ public struct MyMindClient: Sendable {
             throw MyMindClientError.unexpectedStatus(status)
         }
     }
+
+    /// Replaces a card's tags with exactly this set.
+    ///
+    /// The contract has no add-one and no remove-one — `PATCH` takes the whole array — so the
+    /// caller sends the tags it wants to be true and the server makes them true. That the write
+    /// is a replacement rather than a delta is what lets a later edit overtake an earlier one
+    /// without the two of them having to be applied in order.
+    ///
+    /// The response is `{ ok: true }` and carries no card, so a caller that needs the card
+    /// afterwards already holds it: it is the one it just described.
+    public func updateTags(id: String, tags: [String]) async throws {
+        let response = try await client.patchV1CardsById(
+            path: .init(id: id),
+            body: .json(.init(tags: tags))
+        )
+
+        switch response {
+        case .ok:
+            return
+        case .undocumented(let status, _):
+            throw MyMindClientError.unexpectedStatus(status)
+        }
+    }
 }
 
 public enum MyMindClientError: Error, Equatable {

@@ -28,6 +28,13 @@ type-specific metadata, with inline tag editing persisted through
 - **THEN** the change is optimistically shown, PATCHed to the backend, and
   rolled back with an error surface if the request fails
 
+#### Scenario: A write the user has already typed past
+- **WHEN** an edit fails after a later edit to the same card has replaced it
+- **THEN** the failure changes nothing: it is news about a set the card has
+  moved past, and the edit that superseded it reports its own fate. A rollback
+  SHALL return the card to the tags the backend last *confirmed*, never to an
+  optimistic value the backend has never seen
+
 ### Requirement: Archive and trash lifecycle
 The feed SHALL support archive (`POST /v1/cards/:id/archive`), restore
 (`POST /v1/cards/:id/restore`), and soft delete (`DELETE /v1/cards/:id`) via

@@ -18,6 +18,14 @@ public struct MyMindAPIClient: Sendable {
     public var signUp: @Sendable (_ email: String, _ password: String) async throws -> MyMindClient.SignUpResult
     public var signOut: @Sendable () throws -> Void
 
+    /// One page of one shelf, already in the app's own `Card` shape — the generated type,
+    /// with its embeddings and stringly dates, never reaches a reducer.
+    public var cards: @Sendable (
+        _ lifecycle: Card.Lifecycle,
+        _ limit: Int,
+        _ offset: Int
+    ) async throws -> [Card]
+
     /// Fires when the backend rejects our token. The middleware has already cleared it
     /// by the time this arrives — the app's only job is to stop pretending it has a
     /// session. Coalesced to the newest event: a burst of concurrent 401s is still one
@@ -42,6 +50,10 @@ extension MyMindAPIClient: DependencyKey {
             signIn: { try await client.signIn(email: $0, password: $1) },
             signUp: { try await client.signUp(email: $0, password: $1) },
             signOut: { try client.signOut() },
+            cards: { lifecycle, limit, offset in
+                try await client.cards(view: lifecycle.wire, limit: limit, offset: offset)
+                    .map(Card.init)
+            },
             unauthorizedEvents: { events }
         )
     }()

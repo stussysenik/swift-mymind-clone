@@ -16,7 +16,7 @@ public struct AppReducer {
     public enum Session: Equatable, Sendable {
         case launching
         case unauthenticated(AuthReducer.State)
-        case authenticated
+        case authenticated(FeedReducer.State)
     }
 
     @ObservableState
@@ -37,6 +37,19 @@ public struct AppReducer {
             }
         }
 
+        /// The same adapter, for the other side of the session. A signed-out app holds no
+        /// cards, exactly as a signed-in one holds no half-typed password.
+        var feed: FeedReducer.State? {
+            get {
+                guard case let .authenticated(feed) = session else { return nil }
+                return feed
+            }
+            set {
+                guard let newValue, case .authenticated = session else { return }
+                session = .authenticated(newValue)
+            }
+        }
+
         public init(session: Session = .launching) {
             self.session = session
         }
@@ -50,6 +63,7 @@ public struct AppReducer {
         case sessionExpired
         case signOutTapped
         case auth(AuthReducer.Action)
+        case feed(FeedReducer.Action)
     }
 
     @Dependency(\.myMindAPI) var api
@@ -72,7 +86,9 @@ public struct AppReducer {
                 )
 
             case let .sessionRestored(hasSession):
-                state.session = hasSession ? .authenticated : .unauthenticated(AuthReducer.State())
+                state.session = hasSession
+                    ? .authenticated(FeedReducer.State())
+                    : .unauthenticated(AuthReducer.State())
                 return .none
 
             case .sessionExpired:
@@ -90,15 +106,18 @@ public struct AppReducer {
                 return .run { [api] _ in try api.signOut() }
 
             case .auth(.delegate(.signedIn)):
-                state.session = .authenticated
+                state.session = .authenticated(FeedReducer.State())
                 return .none
 
-            case .auth:
+            case .auth, .feed:
                 return .none
             }
         }
         .ifLet(\.auth, action: \.auth) {
             AuthReducer()
+        }
+        .ifLet(\.feed, action: \.feed) {
+            FeedReducer()
         }
     }
 }

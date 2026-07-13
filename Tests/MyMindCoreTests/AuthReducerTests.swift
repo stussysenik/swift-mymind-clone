@@ -143,7 +143,7 @@ struct AuthIntegrationTests {
             )
         }
         await store.receive(.auth(.delegate(.signedIn))) {
-            $0.session = .authenticated
+            $0.session = .authenticated(FeedReducer.State())
         }
     }
 }

@@ -79,6 +79,29 @@ public struct MyMindClient: Sendable {
     public func signOut() throws {
         try tokens.clear()
     }
+
+    /// One page of one shelf. Paging is the caller's business — this asks exactly what it
+    /// was told to ask and returns exactly what came back.
+    public func cards(
+        view: Operations.getV1Cards.Input.Query.viewPayload,
+        limit: Int,
+        offset: Int
+    ) async throws -> [Components.Schemas.Card] {
+        let response = try await client.getV1Cards(
+            query: .init(
+                view: view,
+                limit: .init(value2: Double(limit)),
+                offset: .init(value2: Double(offset))
+            )
+        )
+
+        switch response {
+        case .ok(let ok):
+            return try ok.body.json.cards
+        case .undocumented(let status, _):
+            throw MyMindClientError.unexpectedStatus(status)
+        }
+    }
 }
 
 public enum MyMindClientError: Error, Equatable {

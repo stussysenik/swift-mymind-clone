@@ -34,7 +34,7 @@ struct AppReducerTests {
 
         await store.send(.task)
         await store.receive(.sessionRestored(hasSession: true)) {
-            $0.session = .authenticated
+            $0.session = .authenticated(FeedReducer.State())
         }
     }
 
@@ -51,7 +51,7 @@ struct AppReducerTests {
 
         await store.send(.task)
         await store.receive(.sessionRestored(hasSession: true)) {
-            $0.session = .authenticated
+            $0.session = .authenticated(FeedReducer.State())
         }
 
         // The backend rejects a stale token mid-session.
@@ -68,7 +68,7 @@ struct AppReducerTests {
     func signOutClearsToken() async {
         let cleared = LockIsolated(false)
 
-        let store = TestStore(initialState: AppReducer.State(session: .authenticated)) {
+        let store = TestStore(initialState: AppReducer.State(session: .authenticated(FeedReducer.State()))) {
             AppReducer()
         } withDependencies: {
             $0.myMindAPI.signOut = { cleared.setValue(true) }

@@ -13,7 +13,9 @@ are implemented first; this change consumes them.
 - [x] 2.2 Cold-launch session restore; 401 → token clear → re-auth path (TestStore exhaustive)
 
 ## 3. Card feed (verify: full ~3k corpus scrolls within hitch budget)
-- [ ] 3.1 Masonry grid (lazy, stable identities) over `GET /v1/cards` with view/type/tag filters
+- [x] 3.1 Masonry grid (lazy, stable identities) over `GET /v1/cards` with view/type/tag filters
+      — view (feed/archived/trash) lands here. Type and tag filters wait for a surface that
+      drives them (tag chips in §3.3, type in §5) rather than shipping dead parameters.
 - [ ] 3.2 Image pipeline: Nuke downsample-to-cell, prefetch + cancel, gradient shimmer placeholder; ThumbHash compute-and-cache on first decode
 - [ ] 3.3 Card detail with zoom transition, inline tag edit (optimistic PATCH + rollback)
 - [ ] 3.4 Archive/restore/delete swipe actions; Archived and Trash views

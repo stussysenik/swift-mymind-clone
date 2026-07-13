@@ -1,0 +1,122 @@
+import Foundation
+import MyMindAPI
+
+/// A card as the app understands it — not as the wire spells it.
+///
+/// The generated `Components.Schemas.Card` carries things a view has no business holding:
+/// a 768-float `embedding` that `Equatable` would compare on every diff, untyped
+/// `metadata`, and dates as strings. The wire type stops at the API seam; this is what
+/// reducers and views see.
+public struct Card: Equatable, Identifiable, Sendable {
+    public enum Kind: String, Equatable, Sendable, CaseIterable {
+        case article, image, note, product, book, video, social, movie, audio
+    }
+
+    /// The backend's enrichment vocabulary, exactly — three states, no more.
+    public enum Enrichment: String, Equatable, Sendable {
+        case pending, done, failed
+    }
+
+    /// Which shelf a card sits on. This is the backend's `view` parameter, and the only
+    /// thing that decides whether a card is in the feed, the archive, or the trash.
+    public enum Lifecycle: String, Equatable, Sendable, CaseIterable {
+        case active, archived, deleted
+    }
+
+    public let id: String
+    public var kind: Kind
+    public var title: String?
+    public var content: String?
+    public var url: URL?
+    public var imageURL: URL?
+    public var tags: [String]
+    public var createdAt: Date
+    public var enrichment: Enrichment
+
+    public init(
+        id: String,
+        kind: Kind,
+        title: String? = nil,
+        content: String? = nil,
+        url: URL? = nil,
+        imageURL: URL? = nil,
+        tags: [String] = [],
+        createdAt: Date = .distantPast,
+        enrichment: Enrichment = .done
+    ) {
+        self.id = id
+        self.kind = kind
+        self.title = title
+        self.content = content
+        self.url = url
+        self.imageURL = imageURL
+        self.tags = tags
+        self.createdAt = createdAt
+        self.enrichment = enrichment
+    }
+}
+
+extension Card {
+    /// Wire → domain. Nothing here can fail the card out of existence: a saved card that
+    /// vanished because one field surprised us would be a worse bug than any field we
+    /// render conservatively.
+    init(_ wire: Components.Schemas.Card) {
+        self.init(
+            id: wire.id,
+            kind: Kind(wire._type),
+            title: wire.title,
+            content: wire.content,
+            url: wire.url.flatMap(URL.init(string:)),
+            imageURL: wire.image_url.flatMap(URL.init(string:)),
+            tags: wire.tags,
+            createdAt: Self.date(wire.created_at),
+            // The column defaults to `pending` server-side, so an absent status means a
+            // card whose enrichment has not run — not one that has nothing to wait for.
+            enrichment: wire.enrichment_status.flatMap(Enrichment.init(rawValue:)) ?? .pending
+        )
+    }
+
+    private static func date(_ raw: String) -> Date {
+        (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(raw))
+            ?? (try? Date.ISO8601FormatStyle().parse(raw))
+            ?? .distantPast
+    }
+}
+
+extension Card.Kind {
+    /// Switched rather than bridged through `rawValue`: when the contract grows a tenth
+    /// card type, this stops compiling instead of quietly calling it a note.
+    init(_ wire: Components.Schemas.Card._typePayload) {
+        switch wire {
+        case .article: self = .article
+        case .image: self = .image
+        case .note: self = .note
+        case .product: self = .product
+        case .book: self = .book
+        case .video: self = .video
+        case .social: self = .social
+        case .movie: self = .movie
+        case .audio: self = .audio
+        }
+    }
+}
+
+extension Card.Lifecycle {
+    var wire: Operations.getV1Cards.Input.Query.viewPayload {
+        switch self {
+        case .active: .active
+        case .archived: .archived
+        case .deleted: .deleted
+        }
+    }
+
+    /// What the user calls this shelf. `deleted` is the contract's word; nobody has ever
+    /// called it that out loud.
+    public var title: String {
+        switch self {
+        case .active: "Your mind"
+        case .archived: "Archived"
+        case .deleted: "Trash"
+        }
+    }
+}

@@ -149,4 +149,42 @@ struct FeedReducerTests {
         // `cards` is unimplemented: if this reloaded, the test would fail on the call.
         await store.send(.lifecycleSelected(.active))
     }
+
+    @Test("the medium being examined is the card in the feed, not a copy of it")
+    func examinedCardIsTheLiveOne() async {
+        let store = TestStore(
+            initialState: FeedReducer.State(cards: [card("a"), card("b")], status: .loaded)
+        ) {
+            FeedReducer()
+        }
+
+        await store.send(.examining("b")) { $0.examining = "b" }
+        // Resolved through `cards` rather than held alongside them: a card edited while it is
+        // open is edited *while it is open*, with nothing to keep in sync.
+        #expect(store.state.examined == card("b"))
+
+        await store.send(.examining(nil)) { $0.examining = nil }
+        #expect(store.state.examined == nil)
+    }
+
+    @Test("changing shelves closes the medium that shelf does not hold")
+    func switchingShelvesClosesTheViewer() async {
+        let store = TestStore(
+            initialState: FeedReducer.State(cards: [card("a")], status: .loaded, examining: "a")
+        ) {
+            FeedReducer()
+        } withDependencies: {
+            $0.myMindAPI.cards = { _, _, _ in [] }
+        }
+
+        await store.send(.lifecycleSelected(.archived)) {
+            $0.lifecycle = .archived
+            $0.cards = []
+            $0.status = .loading
+            // The card you were looking at is not on this shelf, and a viewer left open over a
+            // card that is no longer there is a window onto nothing.
+            $0.examining = nil
+        }
+        await store.receive(.pageLoaded(.page([]))) { $0.status = .loaded }
+    }
 }

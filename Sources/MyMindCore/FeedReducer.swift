@@ -30,14 +30,25 @@ public struct FeedReducer {
         public var cards: IdentifiedArrayOf<Card>
         public var status: Status
 
+        /// The medium the user is examining. State, not a view's private business: what you are
+        /// looking at is a fact about the app, and the card it points at is the one in `cards` —
+        /// so a card that is edited while open is edited *while open*.
+        public var examining: Card.ID?
+
+        public var examined: Card? {
+            examining.flatMap { cards[id: $0] }
+        }
+
         public init(
             lifecycle: Card.Lifecycle = .active,
             cards: IdentifiedArrayOf<Card> = [],
-            status: Status = .loading
+            status: Status = .loading,
+            examining: Card.ID? = nil
         ) {
             self.lifecycle = lifecycle
             self.cards = cards
             self.status = status
+            self.examining = examining
         }
 
         /// An empty shelf is a fact we have established, not a screen we are still loading.
@@ -53,6 +64,8 @@ public struct FeedReducer {
         case task
         case lifecycleSelected(Card.Lifecycle)
         case pageLoaded(Outcome)
+        /// A medium was opened, or closed. `nil` closes.
+        case examining(Card.ID?)
     }
 
     public enum Outcome: Equatable, Sendable {
@@ -72,8 +85,14 @@ public struct FeedReducer {
             case .task:
                 return load(state.lifecycle)
 
+            case let .examining(id):
+                state.examining = id
+                return .none
+
             case let .lifecycleSelected(lifecycle):
                 guard lifecycle != state.lifecycle else { return .none }
+                // Whatever you were looking at is not on this shelf.
+                state.examining = nil
                 // The old shelf's cards are not this shelf's cards. Leaving them up while
                 // the new ones load would show the user their archive labelled as their
                 // feed — briefly, and wrongly.

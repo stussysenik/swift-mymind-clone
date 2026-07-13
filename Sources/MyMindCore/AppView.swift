@@ -5,6 +5,11 @@ import SwiftUI
 public struct AppView: View {
     @Bindable var store: StoreOf<AppReducer>
 
+    /// What the app has learned about the media it has already seen — the shape of it, and what
+    /// it looked like. Owned at the root because it outlives every screen that reads it, and
+    /// because two copies of it would disagree about the same photograph.
+    @State private var media = MediaMemory()
+
     public init(store: StoreOf<AppReducer>) {
         self.store = store
     }
@@ -32,6 +37,7 @@ public struct AppView: View {
                 }
             }
         }
+        .environment(media)
         .task { await store.send(.task).finish() }
     }
 }

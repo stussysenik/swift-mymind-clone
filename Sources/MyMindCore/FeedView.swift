@@ -21,6 +21,7 @@ struct FeedView: View {
     @State private var prefetch = CardImagePrefetcher()
 
     @Environment(\.displayScale) private var scale
+    @Environment(MediaMemory.self) private var memory
 
     private static let columnCount = 2
 
@@ -29,6 +30,10 @@ struct FeedView: View {
         return max((width - gutters) / CGFloat(Self.columnCount), 0)
     }
 
+    /// The namespace the zoom transition matches across: a tile registers itself in it, and the
+    /// viewer grows out of *that* tile rather than appearing from nowhere.
+    @Namespace private var media
+
     var body: some View {
         NavigationStack {
             content
@@ -36,6 +41,24 @@ struct FeedView: View {
                 .toolbar { shelfMenu }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .examining(
+            Binding(
+                get: { store.examined },
+                set: { store.send(.examining($0?.id)) }
+            )
+        ) { card in
+            if let url = card.imageURL {
+                MediaViewer(
+                    card: card,
+                    url: url,
+                    cellWidth: columnWidth,
+                    namespace: media
+                ) {
+                    store.send(.examining(nil))
+                }
+                .environment(memory)
+            }
+        }
         .task { await store.send(.task).finish() }
     }
 
@@ -78,26 +101,41 @@ struct FeedView: View {
             if columnWidth > 0 {
                 HStack(alignment: .top, spacing: CardMetrics.gutter) {
                     ForEach(
-                        Array(Masonry.columns(store.cards, count: Self.columnCount, width: columnWidth).enumerated()),
+                        Array(
+                            Masonry.columns(
+                                store.cards,
+                                count: Self.columnCount,
+                                width: columnWidth,
+                                // The packing asks the memory how tall each card's media really
+                                // is. Everything the layout knows, it knows from the data.
+                                aspect: memory.aspect(of:)
+                            )
+                            .enumerated()
+                        ),
                         id: \.offset
                     ) { index, column in
                         LazyVStack(spacing: CardMetrics.gutter) {
                             // Identified by the backend's id, so a tile that gains a tag
                             // re-evaluates alone and its neighbours do not.
                             ForEach(Array(column.enumerated()), id: \.element.id) { position, card in
-                                CardTile(card: card, width: columnWidth)
-                                    // The frontier is wherever a tile last came into being.
-                                    // `LazyVStack` only builds tiles near the viewport, so
-                                    // this fires exactly where the user is looking.
-                                    .onAppear {
-                                        prefetch.frontier(
-                                            position,
-                                            of: index,
-                                            in: column,
-                                            width: columnWidth,
-                                            scale: scale
-                                        )
-                                    }
+                                CardTile(card: card, width: columnWidth) {
+                                    store.send(.examining(card.id))
+                                }
+                                // Where the medium will grow from. Registered on the tile
+                                // itself, so what opens is visibly the thing that was touched.
+                                .matchedTransitionSource(id: card.id, in: media)
+                                // The frontier is wherever a tile last came into being.
+                                // `LazyVStack` only builds tiles near the viewport, so
+                                // this fires exactly where the user is looking.
+                                .onAppear {
+                                    prefetch.frontier(
+                                        position,
+                                        of: index,
+                                        in: column,
+                                        width: columnWidth,
+                                        scale: scale
+                                    )
+                                }
                             }
                         }
                         .frame(width: columnWidth)
@@ -136,27 +174,54 @@ struct FeedView: View {
 
 /// One card. Everything it renders comes from the card and nothing from the feed around
 /// it — which is what lets a mutation re-evaluate one tile instead of the grid.
+///
+/// It is a `Button`, not a rectangle with a tap on it: a button is a thing the system already
+/// knows is interactive, and it gets the press, hover and focus trails below for free rather
+/// than by imitation.
 private struct CardTile: View {
     let card: Card
     let width: CGFloat
+    let open: () -> Void
 
-    /// A card with an image and nothing else is a photo, and a photo does not want an empty
-    /// padded gutter under it.
-    private var hasText: Bool {
-        card.title?.isEmpty == false || card.content?.isEmpty == false || !card.tags.isEmpty
-    }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovering = false
+    @FocusState private var focused: Bool
 
     var body: some View {
+        Button(action: open) { face }
+            .buttonStyle(CardPress(reduceMotion: reduceMotion))
+            .focusable()
+            .focused($focused)
+            // Hover, on the devices that have a pointer. The card lifts — it says *this one*,
+            // and it says it before you commit to touching it.
+            .onHover { hovering = $0 }
+            .scaleEffect(hovering ? 1.012 : 1)
+            .shadow(color: .black.opacity(hovering ? 0.16 : 0), radius: hovering ? 18 : 0, y: hovering ? 8 : 0)
+            // Focus is drawn on the card's own geometry — the same rounded rectangle the card
+            // actually is — rather than the system's rectangle around a shape it can't see.
+            .overlay {
+                RoundedRectangle(cornerRadius: CardMetrics.corner)
+                    .strokeBorder(.tint, lineWidth: focused ? 3 : 0)
+            }
+            .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.7), value: hovering)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: focused)
+            // One element per card: a journey taps the card, not the third label inside it.
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier(AccessibilityID.card(card.id))
+            .accessibilityAddTraits(.isButton)
+    }
+
+    private var face: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // The image bleeds to the card's edges rather than sitting inside the padding.
+            // The media bleeds to the card's edges rather than sitting inside the padding.
             // That is how the thing being saved gets to be the thing you see — and it makes
-            // the column width the image's true width, which is the number the request is
+            // the column width the media's true width, which is the number the request is
             // keyed on.
             if let url = card.imageURL {
-                CardImage(url: url, width: width, kind: card.kind)
+                CardImage(card: card, url: url, width: width)
             }
 
-            if hasText {
+            if card.hasText {
                 VStack(alignment: .leading, spacing: CardMetrics.spacing) {
                     if let title = card.title, !title.isEmpty {
                         Text(title)
@@ -184,10 +249,33 @@ private struct CardTile: View {
         }
         .frame(width: width)
         .background(.background.secondary)
-        .clipShape(RoundedRectangle(cornerRadius: 16))
-        // One element per card: a journey taps the card, not the third label inside it.
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier(AccessibilityID.card(card.id))
+        .clipShape(RoundedRectangle(cornerRadius: CardMetrics.corner))
+        .contentShape(RoundedRectangle(cornerRadius: CardMetrics.corner))
+    }
+}
+
+/// The press trail.
+///
+/// The card answers *under the finger* — it scales while held and releases when let go, so the
+/// press is a conversation rather than a delayed reaction. The haptic fires on the press, not on
+/// the action, because that is the moment the user is asking "did it hear me?".
+///
+/// Releasing outside the card cancels it, and the card returns to rest without opening: a press
+/// is not a commitment until it ends where it started.
+private struct CardPress: ButtonStyle {
+    let reduceMotion: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .brightness(configuration.isPressed ? -0.02 : 0)
+            .animation(
+                reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.7),
+                value: configuration.isPressed
+            )
+            .sensoryFeedback(.impact(weight: .light), trigger: configuration.isPressed) { _, pressed in
+                pressed
+            }
     }
 }
 

@@ -1,3 +1,5 @@
+Note: GenUI is just for organization. I think what I'm sort of realizing that the ML/AI part is mostly just for like the core organization... since this is mostly about the data-first properly having the data model and then like visually rendering and such I'd say okay!
+
 # swift-mymind-clone
 
 The native Swift (SwiftUI) client of the mymind constellation — one product

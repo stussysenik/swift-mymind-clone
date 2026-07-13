@@ -19,6 +19,10 @@ public enum AccessibilityID {
     /// that id, so it can assert on *that* card rather than on "some card".
     public static func card(_ id: String) -> String { "feed.card.\(id)" }
 
+    /// A medium, opened. The viewer itself and the way out of it.
+    public static let mediaViewer = "media.viewer"
+    public static let mediaViewerClose = "media.viewer.close"
+
     /// The shelf switcher, and each shelf within it.
     public static let shelfMenu = "feed.shelf.menu"
     public static func shelf(_ lifecycle: Card.Lifecycle) -> String {

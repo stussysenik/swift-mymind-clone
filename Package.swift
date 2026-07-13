@@ -8,11 +8,13 @@ let package = Package(
     name: "MyMind",
     platforms: [.iOS(.v18), .macOS(.v15)],
     products: [
-        .library(name: "MyMindAPI", targets: ["MyMindAPI"])
+        .library(name: "MyMindAPI", targets: ["MyMindAPI"]),
+        .library(name: "MyMindCore", targets: ["MyMindCore"])
     ],
     dependencies: [
         // Dependency budget (design D8): TCA, swift-openapi-generator/runtime, Nuke.
         // Anything else must displace one of these in review.
+        .package(url: "https://github.com/pointfreeco/swift-composable-architecture", from: "1.26.0"),
         .package(url: "https://github.com/apple/swift-openapi-generator", from: "1.10.0"),
         .package(url: "https://github.com/apple/swift-openapi-runtime", from: "1.8.0"),
         .package(url: "https://github.com/apple/swift-openapi-urlsession", from: "1.1.0")
@@ -29,6 +31,17 @@ let package = Package(
             // shared contract.
             plugins: [.plugin(name: "OpenAPIGenerator", package: "swift-openapi-generator")]
         ),
-        .testTarget(name: "MyMindAPITests", dependencies: ["MyMindAPI"])
+        .testTarget(name: "MyMindAPITests", dependencies: ["MyMindAPI"]),
+
+        // Reducers, views and (later) the graph simulation. The app target is a shell
+        // over this; everything here is exercised by `swift test` without a simulator.
+        .target(
+            name: "MyMindCore",
+            dependencies: [
+                "MyMindAPI",
+                .product(name: "ComposableArchitecture", package: "swift-composable-architecture")
+            ]
+        ),
+        .testTarget(name: "MyMindCoreTests", dependencies: ["MyMindCore"])
     ]
 )

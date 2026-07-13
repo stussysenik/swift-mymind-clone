@@ -1,0 +1,51 @@
+# The Xcode project is generated, never hand-edited: `xcodegen generate`.
+# It exists only to host a SwiftUI shell around the `MyMind` package, so the project
+# file stays a build artifact and the logic stays reviewable as source.
+name: MyMind
+
+options:
+  bundleIdPrefix: com.senik
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+
+packages:
+  MyMind:
+    path: .
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    # Spec: app-architecture — Swift 6 strict concurrency, zero warnings.
+    SWIFT_STRICT_CONCURRENCY: complete
+    SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
+    ENABLE_USER_SCRIPT_SANDBOXING: NO # the OpenAPI generator plugin writes into DerivedData
+
+targets:
+  MyMind:
+    type: application
+    platform: iOS
+    sources:
+      - App
+    dependencies:
+      - package: MyMind
+        product: MyMindCore
+    info:
+      path: App/Info.plist
+      properties:
+        # Local backend vs cloud is a build setting, never a code path.
+        MYMIND_API_BASE_URL: $(MYMIND_API_BASE_URL)
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.senik.mymind
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1"
+      configs:
+        Debug:
+          MYMIND_API_BASE_URL: http://localhost:3001
+        Release:
+          MYMIND_API_BASE_URL: http://localhost:3001

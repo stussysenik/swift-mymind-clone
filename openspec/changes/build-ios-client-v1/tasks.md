@@ -4,9 +4,9 @@ Prerequisite: `consume-mymind-api` tasks 1–2 (generated client, JWT auth plumb
 are implemented first; this change consumes them.
 
 ## 1. App skeleton (verify: builds + first TestStore green)
-- [ ] 1.1 Xcode project: iOS 18.0 target, Swift 6 strict concurrency, TCA + swift-openapi deps (dependency budget: TCA, openapi-generator/runtime, Nuke — nothing else)
-- [ ] 1.2 Root `AppReducer` with session state machine (unauthenticated / authenticated); `@Dependency` wrapper around the generated client
-- [ ] 1.3 CI: `xcodebuild test` via flowdeck, zero warnings gate
+- [x] 1.1 Xcode project: iOS 18.0 target, Swift 6 strict concurrency, TCA + swift-openapi deps (dependency budget: TCA, openapi-generator/runtime, Nuke — nothing else)
+- [x] 1.2 Root `AppReducer` with session state machine (unauthenticated / authenticated); `@Dependency` wrapper around the generated client
+- [x] 1.3 CI: `xcodebuild test` via flowdeck, zero warnings gate
 
 ## 2. Auth flow (verify: TestStore + live sign-in against local mymind-api)
 - [ ] 2.1 Sign-in/sign-up reducer + screens; distinct wrong-credentials / unreachable / in-flight states

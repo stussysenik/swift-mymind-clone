@@ -1,0 +1,55 @@
+import ComposableArchitecture
+import Foundation
+import MyMindAPI
+
+/// The single `@Dependency`-registered seam onto the backend.
+///
+/// Reducers depend on *this*, never on the generated client — which is what lets every
+/// feature test run with no network, no keychain and no clock. Endpoint-shaped members
+/// (cards, search, weave…) land here as their features do; today it carries the session
+/// surface the root reducer needs.
+@DependencyClient
+public struct MyMindAPIClient: Sendable {
+    /// Whether a token survives from a previous launch. Whether the *backend* still
+    /// honours it is a different question, answered by the first `/v1` call.
+    public var hasSession: @Sendable () -> Bool = { false }
+
+    public var signIn: @Sendable (_ email: String, _ password: String) async throws -> MyMindClient.SignInResult
+    public var signUp: @Sendable (_ email: String, _ password: String) async throws -> MyMindClient.SignUpResult
+    public var signOut: @Sendable () throws -> Void
+
+    /// Fires when the backend rejects our token. The middleware has already cleared it
+    /// by the time this arrives — the app's only job is to stop pretending it has a
+    /// session. Coalesced to the newest event: a burst of concurrent 401s is still one
+    /// trip back to the sign-in screen.
+    public var unauthorizedEvents: @Sendable () -> AsyncStream<Void> = { .never }
+}
+
+extension MyMindAPIClient: DependencyKey {
+    /// Every endpoint is unimplemented here, deliberately: a reducer that reaches for a
+    /// call its test didn't stub fails the test instead of quietly hitting the network.
+    public static let testValue = MyMindAPIClient()
+
+    public static let liveValue: MyMindAPIClient = {
+        let (events, continuation) = AsyncStream.makeStream(
+            of: Void.self,
+            bufferingPolicy: .bufferingNewest(1)
+        )
+        let client = MyMindClient(onUnauthorized: { continuation.yield(()) })
+
+        return MyMindAPIClient(
+            hasSession: { client.hasSession },
+            signIn: { try await client.signIn(email: $0, password: $1) },
+            signUp: { try await client.signUp(email: $0, password: $1) },
+            signOut: { try client.signOut() },
+            unauthorizedEvents: { events }
+        )
+    }()
+}
+
+extension DependencyValues {
+    public var myMindAPI: MyMindAPIClient {
+        get { self[MyMindAPIClient.self] }
+        set { self[MyMindAPIClient.self] = newValue }
+    }
+}

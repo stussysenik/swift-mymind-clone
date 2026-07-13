@@ -10,15 +10,33 @@ public struct AppReducer {
     /// do not know yet whether a token survives, and neither the sign-in screen nor the
     /// feed is the honest thing to show. Modelling it away would mean flashing one of
     /// them for a frame.
-    public enum Session: Equatable {
+    ///
+    /// The sign-in form lives *inside* `unauthenticated` because a signed-in app does
+    /// not have a half-typed password sitting in memory.
+    public enum Session: Equatable, Sendable {
         case launching
-        case unauthenticated
+        case unauthenticated(AuthReducer.State)
         case authenticated
     }
 
     @ObservableState
     public struct State: Equatable {
         public var session: Session
+
+        /// TCA scopes a child through a key path, and a *case* of an enum nested in a
+        /// struct is not one. This is that adapter and nothing else — `session` stays
+        /// the single source of truth, and there is still no form when signed in.
+        var auth: AuthReducer.State? {
+            get {
+                guard case let .unauthenticated(auth) = session else { return nil }
+                return auth
+            }
+            set {
+                guard let newValue, case .unauthenticated = session else { return }
+                session = .unauthenticated(newValue)
+            }
+        }
+
         public init(session: Session = .launching) {
             self.session = session
         }
@@ -31,6 +49,7 @@ public struct AppReducer {
         /// The backend rejected our token; the middleware has already cleared it.
         case sessionExpired
         case signOutTapped
+        case auth(AuthReducer.Action)
     }
 
     @Dependency(\.myMindAPI) var api
@@ -53,11 +72,13 @@ public struct AppReducer {
                 )
 
             case let .sessionRestored(hasSession):
-                state.session = hasSession ? .authenticated : .unauthenticated
+                state.session = hasSession ? .authenticated : .unauthenticated(AuthReducer.State())
                 return .none
 
             case .sessionExpired:
-                state.session = .unauthenticated
+                // A rejected token means the data on screen is no longer ours to show.
+                // Back to sign-in — never a silent retry, never stale cards.
+                state.session = .unauthenticated(AuthReducer.State())
                 return .none
 
             case .signOutTapped:
@@ -65,9 +86,19 @@ public struct AppReducer {
                 // sign-out they distrust. If the keychain delete fails, the worst case
                 // is a stale token restored on the next cold launch, where the first
                 // `/v1` call 401s and clears it: self-healing, via `.sessionExpired`.
-                state.session = .unauthenticated
+                state.session = .unauthenticated(AuthReducer.State())
                 return .run { [api] _ in try api.signOut() }
+
+            case .auth(.delegate(.signedIn)):
+                state.session = .authenticated
+                return .none
+
+            case .auth:
+                return .none
             }
+        }
+        .ifLet(\.auth, action: \.auth) {
+            AuthReducer()
         }
     }
 }

@@ -15,8 +15,12 @@ public struct AppView: View {
             switch store.session {
             case .launching:
                 ProgressView()
+
             case .unauthenticated:
-                Placeholder(title: "Sign in", detail: "Auth flow — tasks §2")
+                if let auth = store.scope(state: \.auth, action: \.auth) {
+                    AuthView(store: auth)
+                }
+
             case .authenticated:
                 Placeholder(title: "Your mind", detail: "Card feed — tasks §3")
             }

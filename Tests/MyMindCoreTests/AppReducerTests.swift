@@ -19,7 +19,7 @@ struct AppReducerTests {
 
         await store.send(.task)
         await store.receive(.sessionRestored(hasSession: false)) {
-            $0.session = .unauthenticated
+            $0.session = .unauthenticated(AuthReducer.State())
         }
     }
 
@@ -57,7 +57,7 @@ struct AppReducerTests {
         // The backend rejects a stale token mid-session.
         continuation.yield(())
         await store.receive(.sessionExpired) {
-            $0.session = .unauthenticated
+            $0.session = .unauthenticated(AuthReducer.State())
         }
 
         continuation.finish()
@@ -75,7 +75,7 @@ struct AppReducerTests {
         }
 
         await store.send(.signOutTapped) {
-            $0.session = .unauthenticated
+            $0.session = .unauthenticated(AuthReducer.State())
         }
         await store.finish()
 

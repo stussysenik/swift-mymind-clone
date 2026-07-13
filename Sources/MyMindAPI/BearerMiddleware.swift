@@ -17,6 +17,17 @@ public enum MyMindError: Error, Equatable {
         }
         return false
     }
+
+    /// The backend was never reached: dead server, wrong `MYMIND_API_BASE_URL`, no
+    /// network. Distinct from a rejected credential — the UI must not blame the user
+    /// for a server that never answered.
+    public static func isUnreachable(_ error: any Error) -> Bool {
+        if error is URLError { return true }
+        if let wrapped = error as? ClientError {
+            return isUnreachable(wrapped.underlyingError)
+        }
+        return false
+    }
 }
 
 /// Attaches the Surreal JWT to every `/v1` request, and treats a 401 as the end of

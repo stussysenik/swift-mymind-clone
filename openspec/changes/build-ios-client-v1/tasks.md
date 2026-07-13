@@ -9,8 +9,8 @@ are implemented first; this change consumes them.
 - [x] 1.3 CI: `xcodebuild test` via flowdeck, zero warnings gate
 
 ## 2. Auth flow (verify: TestStore + live sign-in against local mymind-api)
-- [ ] 2.1 Sign-in/sign-up reducer + screens; distinct wrong-credentials / unreachable / in-flight states
-- [ ] 2.2 Cold-launch session restore; 401 → token clear → re-auth path (TestStore exhaustive)
+- [x] 2.1 Sign-in/sign-up reducer + screens; distinct wrong-credentials / unreachable / in-flight states
+- [x] 2.2 Cold-launch session restore; 401 → token clear → re-auth path (TestStore exhaustive)
 
 ## 3. Card feed (verify: full ~3k corpus scrolls within hitch budget)
 - [ ] 3.1 Masonry grid (lazy, stable identities) over `GET /v1/cards` with view/type/tag filters

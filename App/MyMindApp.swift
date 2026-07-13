@@ -12,7 +12,13 @@ struct MyMindApp: App {
 
     var body: some Scene {
         WindowGroup {
-            AppView(store: store)
+            #if DEBUG
+                // Under UI tests this mints the session first; otherwise it is a
+                // pass-through. See `TestSession`.
+                TestSessionGate { AppView(store: store) }
+            #else
+                AppView(store: store)
+            #endif
         }
     }
 }

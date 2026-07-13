@@ -1,0 +1,76 @@
+import XCTest
+
+/// The fixture user `Scripts/seed-test-data.sh` provisions, and the launch keys the
+/// DEBUG-only seam in `App/TestSession.swift` reads. Not a secret: it exists only on a
+/// local `mymind-api`. Change it in both places or in neither.
+enum Fixture {
+    static let email = "storefront@mymind.test"
+    static let password = "storefront-fixture"
+
+    static let baseURL = URL(
+        string: ProcessInfo.processInfo.environment["MYMIND_API_BASE_URL"] ?? "http://localhost:3001"
+    )!
+
+    struct Card: Decodable {
+        let id: String
+        let title: String?
+    }
+
+    /// What the backend says is on a shelf, read through the same public `/v1` the app
+    /// reads it through.
+    ///
+    /// The journey has to learn the ids rather than hold them: they are minted by the
+    /// backend, so a hardcoded list would be stale the first time anyone re-seeds. This is
+    /// also the only honest way to assert the feed shows *the user's* cards — the
+    /// assertion and the app are reading the same source of truth, independently.
+    static func cards(on shelf: String) async throws -> [Card] {
+        struct Session: Decodable { let token: String }
+        struct Page: Decodable { let cards: [Card] }
+
+        let signIn = request("/v1/auth/signin", method: "POST", token: nil, body: [
+            "email": email, "password": password,
+        ])
+        let (session, _) = try await URLSession.shared.data(for: signIn)
+        let token = try JSONDecoder().decode(Session.self, from: session).token
+
+        let list = request("/v1/cards/?view=\(shelf)&limit=200", method: "GET", token: token, body: nil)
+        let (page, _) = try await URLSession.shared.data(for: list)
+        return try JSONDecoder().decode(Page.self, from: page).cards
+    }
+
+    private static func request(
+        _ path: String,
+        method: String,
+        token: String?,
+        body: [String: String]?
+    ) -> URLRequest {
+        var request = URLRequest(url: URL(string: path, relativeTo: baseURL)!)
+        request.httpMethod = method
+        request.setValue("application/json", forHTTPHeaderField: "content-type")
+        token.map { request.setValue("Bearer \($0)", forHTTPHeaderField: "authorization") }
+        request.httpBody = body.flatMap { try? JSONSerialization.data(withJSONObject: $0) }
+        return request
+    }
+}
+
+extension XCUIApplication {
+    /// An element by its identifier, whatever XCUITest decided to call its class.
+    ///
+    /// A journey's claim is "the thing we labelled `feed.grid` is on screen" — not "it is
+    /// an `otherElement`". Querying by type as well means a `ScrollView` that becomes a
+    /// `List` fails a test that should not care.
+    func element(_ identifier: String) -> XCUIElement {
+        descendants(matching: .any)[identifier].firstMatch
+    }
+
+    /// Every journey starts here: signed in, on the storefront, having never rendered
+    /// the sign-in screen — because sign-in is proven exhaustively at the package tier,
+    /// not re-walked before each journey.
+    static func launchedOnStorefront() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment["MYMIND_TEST_EMAIL"] = Fixture.email
+        app.launchEnvironment["MYMIND_TEST_PASSWORD"] = Fixture.password
+        app.launch()
+        return app
+    }
+}

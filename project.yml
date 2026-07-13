@@ -49,3 +49,43 @@ targets:
           MYMIND_API_BASE_URL: http://localhost:3001
         Release:
           MYMIND_API_BASE_URL: http://localhost:3001
+
+  # The storefront tier: journeys driven through the real app. It links MyMindCore for
+  # `AccessibilityID` alone — the ids are a compiled contract, not two copies of a string.
+  MyMindUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - UITests
+    dependencies:
+      - target: MyMind
+      - package: MyMind
+        product: MyMindCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.senik.mymind.uitests
+        TEST_TARGET_NAME: MyMind
+        # A test bundle's Info.plist carries nothing we author; Xcode can synthesise it.
+        GENERATE_INFOPLIST_FILE: YES
+
+# Declared here, so it is shared and every runner sees the same thing. The scheme Xcode
+# writes on your behalf is a user file — invisible to `flowdeck`, and therefore to CI.
+schemes:
+  MyMind:
+    build:
+      targets:
+        MyMind: all
+        MyMindUITests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      testPlans:
+        - path: UITests/Storefront.xctestplan
+          defaultPlan: true
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release

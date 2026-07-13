@@ -30,4 +30,18 @@ if grep -E '⚠.*(Sources|App)/' "${BUILD_LOG}"; then
   exit 1
 fi
 
+echo "==> Fixture corpus"
+./Scripts/seed-test-data.sh
+
+echo "==> Storefront journeys (${SIMULATOR})"
+# Booted explicitly: a cold simulator that xcodebuild boots for itself is the flakiest
+# minute of any iOS gate.
+flowdeck simulator boot "${SIMULATOR}" >/dev/null
+
+flowdeck test \
+  --workspace MyMind.xcodeproj \
+  --scheme MyMind \
+  --simulator "${SIMULATOR}" \
+  --xcodebuild-options='-skipPackagePluginValidation'
+
 echo "✓ green"

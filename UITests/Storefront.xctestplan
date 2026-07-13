@@ -1,0 +1,28 @@
+{
+  "configurations" : [
+    {
+      "id" : "A1B2C3D4-0000-0000-0000-00000000FEED",
+      "name" : "Storefront",
+      "options" : {
+
+      }
+    }
+  ],
+  "defaultOptions" : {
+    "targetForVariableExpansion" : {
+      "containerPath" : "container:MyMind.xcodeproj",
+      "identifier" : "9DDE5289C02B6C50875DD5C2",
+      "name" : "MyMind"
+    }
+  },
+  "testTargets" : [
+    {
+      "target" : {
+        "containerPath" : "container:MyMind.xcodeproj",
+        "identifier" : "B41E1E1D4A7B42E2DEC4C01D",
+        "name" : "MyMindUITests"
+      }
+    }
+  ],
+  "version" : 1
+}

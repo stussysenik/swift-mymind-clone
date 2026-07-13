@@ -276,3 +276,59 @@ the two it is.
 of the cards the words are literally *in*. Merging them into one wall would leave the user
 staring at a card with none of their words on it, unable to tell whether the search is clever
 or broken. Two headed sections; each keeps the backend's own ranking within it.
+
+## D19. The backend declares edges and writes none, so an edge is a fact the card carries
+`GET /v1/graph` returns nodes and typed edges (semantic/tag/manual/temporal). Verified
+against a live, seeded backend: it returns **21 nodes and zero edges** — none on card
+creation, none after enrichment, none after a weave. The edge table has the right shape
+in the contract and nothing writing to it. `POST /v1/weave` does not create an edge at
+all; it creates a *card*, tagged `woven`, whose `metadata.sources` names its parents.
+
+A force-directed graph with no edges is a repulsion cloud: it has no structure to reveal,
+and shipping one would be a facade. So the rule, which is D18's rule one level up:
+
+**Every edge is a fact already on the card.** Never a similarity this client guessed.
+
+- **tag** — two cards sharing a tag, weighted `log(N/df)`. A tag on *every* card scores
+  `log(1) = 0` and joins nothing, which is the correct answer arrived at by arithmetic
+  rather than by a threshold somebody tuned. This is not decoration: on the seeded corpus
+  `fixture` sits on all six cards, and counted naively it produces a complete graph — 15 of
+  15 possible edges, all equal, a hairball that says precisely nothing. IDF deletes it and
+  leaves the one real connection standing.
+- **manual** — a woven card's `metadata.sources`, read off a field this client dropped on
+  the floor until now (the same move as 5.3's `archived_at`). The least deniable connection
+  in the system: a person asked for it. Weighted `log(N/2)` — the score a tag would earn if
+  it sat on exactly these two cards and nothing else — because that is precisely what a
+  weave *is*. Which means **one currency for every kind**: weight is *how surprising the
+  connection is*, and no kind needs its own stiffness knob.
+- **semantic** — the server's, and it has never yet had one to give. Asked for on every
+  open, merged when it arrives, changing nothing above the seam. Not faked (task 6.3).
+- **temporal** — refused. Two cards saved the same afternoon are not thereby about each
+  other, and an edge that says so would be this client guessing.
+
+**The nodes are the cards, not the contract's nodes.** A graph node carries an id, a title
+and a type — no tags — so it can be neither connected to anything nor opened. A dot you
+cannot join and cannot tap is not a node; it is a smudge. Which means the graph is drawn
+over the shelf, and a node **is** the card: tapping one opens the card the shelf already
+holds, and a tag edited there is edited there (D18's one-home rule, for free).
+
+**The simulation is annealed, and that is what makes convergence a claim.** Forces scale by
+an `alpha` that cools every step, so the layout is frozen after `coolingSteps` — 240, four
+seconds — *whatever the graph*. Measured without it, the same fixture wandered through a
+saddle and was still visibly drifting 1,600 steps in. Annealing turns "it converged when we
+ran it" into a bound the test asserts. Picking up a node reheats it.
+
+**The simulation is integrated at a fixed timestep, and does not know what a frame is.** A
+120 Hz iPad, a 60 Hz phone and a dropped frame each hand you a different `dt`; integrating
+against that would settle the same mind into a *different picture* on each, and no test
+could pin it. The renderer accumulates real time and spends it in whole `1/60` steps.
+
+**It lives in the view, not the store.** Where a node has drifted to is not a fact about the
+user's mind — it is a fact about a picture of it, changing sixty times a second. In TCA it
+would diff the entire feed every frame to animate something no other screen can see.
+
+**O(n²), measured rather than assumed** (D5 said Barnes–Hut only if measurement demands).
+Release: **0.49 ms** for 500 nodes against a 16 ms frame. The cost is quadratic, so: ~2 ms
+at 1k, ~8 ms at 2k, ~17 ms at 3k — *over* budget on the corpus the performance spec names.
+The measurement has come back and it says a quadtree is owed at around two thousand cards
+(task 6.3). It is not owed today.

@@ -85,6 +85,21 @@ public struct FeedReducer {
         /// field down, and the wall showing the shelf.
         public var search: Search?
 
+        /// The shelf, drawn as what connects it. `nil` is the graph closed.
+        ///
+        /// Held rather than computed, for two reasons that both matter. `Graph.of` weighs every
+        /// *pair* of cards, and a computed property would do that again on every render of every
+        /// frame of a sixty-hertz canvas. And a graph is a picture of the mind *at the moment it
+        /// was asked for*: rebuilding it under the user because a card's enrichment landed would
+        /// re-seed the simulation and throw the layout they are looking at on the floor.
+        public var graph: Graph?
+
+        /// What the *server* says connects these cards. Empty, today and every day until
+        /// `mymind-api` writes its edge table (task 6.3) — kept in state rather than folded
+        /// straight into `graph` so the graph can be rebuilt with them when they arrive late,
+        /// which, being a network away, they always will.
+        public var serverEdges: [Graph.Edge] = []
+
         /// A card, wherever the app is holding it.
         ///
         /// The shelf holds the cards of the shelf. A search holds only the cards the shelf has *not*
@@ -207,6 +222,11 @@ public struct FeedReducer {
         case captureSubmitted
         /// What became of the save.
         case captureSettled(Draft.ID, Creation)
+        /// The graph, opened and closed.
+        case graphOpened
+        case graphDismissed
+        /// The edges the server claims. Additive: not getting them is not a broken graph.
+        case graphEdges([Graph.Edge])
         /// The search field, raised and lowered, and typed into.
         case searchOpened
         case searchDismissed
@@ -264,6 +284,9 @@ public struct FeedReducer {
         /// One question at a time, and it is the last one asked. Everything §5 promises falls out of
         /// this one id being shared and `cancelInFlight`.
         case search
+        /// Closing the graph stops the ask for the server's edges: they are only ever merged into a
+        /// graph that is on screen.
+        case graph
     }
 
     /// How long the field waits for the hand to stop.
@@ -298,6 +321,37 @@ public struct FeedReducer {
             case let .examining(id):
                 state.examining = id
                 return .none
+
+            case .graphOpened:
+                // Drawn from the cards on the shelf, because the cards are where the connections
+                // actually are: a tag they share, a weave that named them. `GET /v1/graph` is asked
+                // for the one kind this client will not invent — and it has never yet had one to
+                // give (D19).
+                state.graph = Graph.of(state.cards.elements).merging(state.serverEdges)
+
+                return .run { [api] send in
+                    await send(.graphEdges(try await api.graph()))
+                } catch: { error, send in
+                    guard !MyMindError.isUnauthorized(error) else { return }
+                    // The server's edges are *additive*. Failing to get them does not leave the
+                    // user with a broken graph — it leaves them with the graph their own cards
+                    // describe, which is the whole of it today in any case. There is nothing here
+                    // worth interrupting them to say.
+                    await send(.graphEdges([]))
+                }
+                .cancellable(id: CancelID.graph, cancelInFlight: true)
+
+            case let .graphEdges(edges):
+                state.serverEdges = edges
+                // Late is the only way they can arrive — they are a network away. The graph is
+                // rebuilt around them rather than waiting on them, which is why the picture is up
+                // before the request is back.
+                state.graph = state.graph.map { Graph.of($0.nodes).merging(edges) }
+                return .none
+
+            case .graphDismissed:
+                state.graph = nil
+                return .cancel(id: CancelID.graph)
 
             case .searchOpened:
                 // Raising a field that is already up is not a new question. SwiftUI drives a

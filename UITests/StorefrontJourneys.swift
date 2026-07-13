@@ -385,6 +385,53 @@ final class StorefrontJourneys: XCTestCase {
         XCTFail(message)
     }
 
+    /// The mind, drawn — and a node that opens the card it stands for.
+    ///
+    /// This is the one thing a `TestStore` cannot say about the graph. The simulation is proved
+    /// pure and convergent at the package tier; what is only true on a device is that a `Canvas`
+    /// — which has no accessibility children of its own, being pixels — still hands a real,
+    /// reachable element to every node. A node VoiceOver cannot find is a node this test cannot
+    /// find either, which is exactly why finding it here is worth something.
+    ///
+    /// The wait before the tap is not a guess. The forces are annealed on a schedule, so the
+    /// layout is frozen after `GraphSimulation.coolingSteps` — four seconds at 60 Hz — whatever
+    /// the graph. Tapping a node while it is still moving would be tapping where it *was*.
+    func testGraphOpensACardFromANode() async throws {
+        let active = try await Fixture.cards(on: "active")
+        let card = try XCTUnwrap(active.first, "Nothing is seeded; run Scripts/seed-test-data.sh.")
+
+        let app = XCUIApplication.launchedOnStorefront()
+        XCTAssertTrue(app.element(AccessibilityID.feedGrid).waitForExistence(timeout: 15))
+
+        app.element(AccessibilityID.graph).tap()
+        XCTAssertTrue(
+            app.element(AccessibilityID.graphCanvas).waitForExistence(timeout: 10),
+            "The graph did not draw."
+        )
+
+        let node = app.element(AccessibilityID.graphNode(card.id))
+        XCTAssertTrue(
+            node.waitForExistence(timeout: 10),
+            "The card the backend says is on the shelf has no node in the graph of that shelf."
+        )
+
+        // Settled — a bound the simulation guarantees rather than a hope this test is holding.
+        try await Task.sleep(for: .seconds(5))
+        node.tap()
+
+        XCTAssertTrue(
+            app.element(AccessibilityID.cardDetail).waitForExistence(timeout: 10),
+            "Tapping a node opened nothing."
+        )
+        // The node *is* the card — not a copy of one. So the card that opens is the card the shelf
+        // was already holding, and the tags edited here are the tags edited there (D19).
+        XCTAssertTrue(
+            app.element(AccessibilityID.card(card.id)).exists
+                || app.staticTexts[card.title ?? ""].exists,
+            "A card opened, but not the one whose node was tapped."
+        )
+    }
+
     /// Switching shelves goes to the backend, not to a client-side filter over cards we
     /// already had: the archived card is one the active feed never held.
     func testArchivedShelfShowsWhatTheFeedDoesNot() async throws {

@@ -80,8 +80,30 @@ are implemented first; this change consumes them.
       offering a move today would mean guessing the shelf, and the guess is a 404 waiting to happen.
 
 ## 6. Graph (verify: simulation unit tests + 60fps interaction on device)
-- [ ] 6.1 Pure simulation step `(GraphState, dt) -> GraphState` with determinism + convergence tests
-- [ ] 6.2 `Canvas`/`TimelineView` renderer over `GET /v1/graph`; pan/zoom/drag; node → card detail
+- [x] 6.1 Pure simulation step `(GraphState, dt) -> GraphState` with determinism + convergence tests.
+      The forces are **annealed** (design D19): they cool on a schedule, so the layout is frozen after
+      `coolingSteps` *whatever the graph* — which turns convergence from something observed into a
+      bound the test asserts. Without it the same fixture wandered a saddle and was still drifting
+      1,600 steps in. Integrated at a **fixed timestep**, so the simulation does not know what a frame
+      is and a 120 Hz iPad draws the same mind as a 60 Hz phone.
+- [x] 6.2 `Canvas`/`TimelineView` renderer; pan/zoom/drag; node → card detail. **An edge is a fact the
+      card already carries** — a tag they share (weighted `log(N/df)`, so a tag on every card joins
+      nothing), or a weave that named them (`metadata.sources`, read off a field this client dropped
+      until now). Never a similarity guessed here. The nodes are the **cards**, not the contract's
+      nodes: a graph node has no tags, so it could be neither connected nor opened, and a node that
+      *is* the card inherits D18's one-home rule for free. The simulation lives in the view, not the
+      store — sixty store diffs a second to animate a picture no other screen can see.
+- [ ] 6.3 Follow-up, two gaps recorded rather than faked:
+      **(a) Backend.** `GET /v1/graph` declares four edge kinds and writes **none** — verified live:
+      zero edges on create, after enrichment, and after a weave. Semantic edges are the one kind this
+      client will not invent, and the seam already asks for them on every open and merges what comes
+      back, so the day `mymind-api` fills its edge table the graph gains them with **no client change**.
+      Contract-side work, out of scope for this change.
+      **(b) Barnes–Hut, when measurement demands it (D5) — and it now says when.** The O(n²) step
+      measures **0.49 ms** for 500 nodes in release against a 16 ms frame. Quadratic: ~2 ms at 1k,
+      ~8 ms at 2k, ~17 ms at 3k — over budget on the corpus §10 names. A quadtree is owed at around
+      two thousand cards. It is not owed today, and building it today would be speculation with a
+      data structure attached.
 
 ## 7. Intelligence surface (verify: live weave + similar against backend)
 - [ ] 7.1 Multi-select → `POST /v1/weave` flow; honest 502 failure state with retry

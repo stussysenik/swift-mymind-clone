@@ -123,6 +123,29 @@ public struct MyMindClient: Sendable {
         }
     }
 
+    /// The backend's own edges, and only those.
+    ///
+    /// The contract declares four kinds (semantic/tag/manual/temporal) and `mymind-api` writes
+    /// **none** of them: the edge table has the right shape and nothing filling it, verified
+    /// against a live backend on card creation, after enrichment, and after a weave. So this comes
+    /// back empty today, and that is a fact about the backend rather than a bug here — the graph is
+    /// drawn from the facts the cards themselves carry, and the day the server has an opinion it
+    /// arrives through this call and changes nothing above it (task 6.3).
+    ///
+    /// The response's `nodes` are deliberately dropped. A graph node carries an id, a title and a
+    /// type — no tags — so it can be neither connected to anything nor opened, and a dot that
+    /// cannot be joined or tapped is not a node. The cards are the nodes.
+    public func graph() async throws -> [(a: String, b: String, weight: Double, kind: String)] {
+        let response = try await client.getV1Graph()
+
+        switch response {
+        case .ok(let ok):
+            return try ok.body.json.edges.map { ($0._in, $0.out, $0.weight, $0.kind) }
+        case .undocumented(let status, _):
+            throw MyMindClientError.unexpectedStatus(status)
+        }
+    }
+
     /// Makes a card.
     ///
     /// The card comes back *before* it means anything: an id, the type we asked for, whatever the

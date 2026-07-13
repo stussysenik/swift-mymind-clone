@@ -33,6 +33,14 @@ public struct Card: Equatable, Identifiable, Sendable {
     public var createdAt: Date
     public var enrichment: Enrichment
 
+    /// The cards this one was woven from, if it was woven.
+    ///
+    /// `POST /v1/weave` does not create an *edge* — it creates a card, and records its parents in
+    /// `metadata.sources`. So the only connection in this system a person actually asserted is
+    /// carried on the card, in a field this client read past until the graph needed it. Empty for
+    /// every card nobody wove (D19).
+    public var sources: [Card.ID]
+
     public init(
         id: String,
         kind: Kind,
@@ -42,7 +50,8 @@ public struct Card: Equatable, Identifiable, Sendable {
         imageURL: URL? = nil,
         tags: [String] = [],
         createdAt: Date = .distantPast,
-        enrichment: Enrichment = .done
+        enrichment: Enrichment = .done,
+        sources: [Card.ID] = []
     ) {
         self.id = id
         self.kind = kind
@@ -53,6 +62,7 @@ public struct Card: Equatable, Identifiable, Sendable {
         self.tags = tags
         self.createdAt = createdAt
         self.enrichment = enrichment
+        self.sources = sources
     }
 }
 
@@ -108,8 +118,21 @@ extension Card {
             createdAt: Self.date(wire.created_at),
             // The column defaults to `pending` server-side, so an absent status means a
             // card whose enrichment has not run — not one that has nothing to wait for.
-            enrichment: wire.enrichment_status.flatMap(Enrichment.init(rawValue:)) ?? .pending
+            enrichment: wire.enrichment_status.flatMap(Enrichment.init(rawValue:)) ?? .pending,
+            sources: Self.sources(wire.metadata.value)
         )
+    }
+
+    /// The one thing worth having out of `metadata`, which the contract types as an open object
+    /// and this client otherwise leaves at the seam. Taken as the plain dictionary it already is,
+    /// so naming the runtime's container type — and importing a module for the privilege — stays
+    /// the API layer's business.
+    ///
+    /// A card that is not a weave has no `sources`, and a `sources` that is not a list of strings
+    /// is a contract we do not recognise: both come back empty rather than throwing. A card must
+    /// never fail to exist because a field we barely use surprised us.
+    private static func sources(_ metadata: [String: (any Sendable)?]) -> [Card.ID] {
+        (metadata["sources"] as? [Any])?.compactMap { $0 as? String } ?? []
     }
 
     private static func date(_ raw: String) -> Date {

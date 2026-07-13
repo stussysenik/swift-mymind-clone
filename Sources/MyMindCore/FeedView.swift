@@ -30,7 +30,25 @@ struct FeedView: View {
                 .navigationTitle(store.lifecycle.title)
                 .toolbar {
                     captureButton
+                    graphButton
                     shelfMenu
+                }
+                // Pushed, not covered: the card detail is presented from the stack, so a node tapped
+                // in the graph opens the very same card the very same way a tile does.
+                //
+                // The binding only ever *closes* it. Opening is the button's job — which is the §5
+                // lesson kept: SwiftUI drives a presentation binding by setting it, including on
+                // renders where nothing changed, and an open that rebuilt the graph would re-seed
+                // the simulation and throw the layout on the floor mid-drag.
+                .navigationDestination(
+                    isPresented: Binding(
+                        get: { store.graph != nil },
+                        set: { presented in if !presented { store.send(.graphDismissed) } }
+                    )
+                ) {
+                    if let graph = store.graph {
+                        GraphView(store: store, graph: graph)
+                    }
                 }
                 .searchable(
                     text: Binding(
@@ -252,6 +270,24 @@ struct FeedView: View {
                 }
                 .accessibilityLabel("Save something")
                 .accessibilityIdentifier(AccessibilityID.capture)
+            }
+        }
+    }
+
+    /// The way into the graph. Offered on a shelf and not in a search: the graph is drawn over the
+    /// cards the shelf holds, and a search is not a shelf — its answers come from wherever they
+    /// live, so there is no corpus there to draw.
+    @ToolbarContentBuilder
+    private var graphButton: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            if store.search == nil {
+                Button {
+                    store.send(.graphOpened)
+                } label: {
+                    Image(systemName: "point.3.connected.trianglepath.dotted")
+                }
+                .accessibilityLabel("See what connects")
+                .accessibilityIdentifier(AccessibilityID.graph)
             }
         }
     }

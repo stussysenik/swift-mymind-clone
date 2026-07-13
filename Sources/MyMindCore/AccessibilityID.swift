@@ -58,6 +58,21 @@ public enum AccessibilityID {
     public static let searchEmpty = "feed.search.empty"
     public static let searchFailure = "feed.search.failure"
 
+    /// The graph: the way in, the canvas itself, and each node on it.
+    ///
+    /// A `Canvas` has no accessibility children of its own — it is pixels. The nodes get real
+    /// elements anyway, which is what lets VoiceOver reach them *and*, not by coincidence, what
+    /// lets a journey tap the card it seeded rather than whatever the tree happened to hand it.
+    public static let graph = "feed.graph"
+    public static let graphCanvas = "graph.canvas"
+    public static let graphSettle = "graph.settle"
+    public static func graphNode(_ id: String) -> String { "graph.node.\(id)" }
+
+    /// The two things a graph can be other than a picture: no cards at all, and cards with nothing
+    /// yet in common. They are different facts and they are not the same screen.
+    public static let graphEmpty = "graph.empty"
+    public static let graphUnconnected = "graph.unconnected"
+
     /// The shelf switcher, and each shelf within it.
     public static let shelfMenu = "feed.shelf.menu"
     public static func shelf(_ lifecycle: Card.Lifecycle) -> String {

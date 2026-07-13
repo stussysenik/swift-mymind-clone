@@ -30,6 +30,10 @@ public struct MyMindAPIClient: Sendable {
     /// are merely *about* them — two claims, kept apart from here up (D18).
     public var search: @Sendable (_ query: String) async throws -> Found
 
+    /// The connections the *server* claims, which today are none (task 6.3). The graph itself is
+    /// not fetched: it is the cards, and what the cards already say joins them (D19).
+    public var graph: @Sendable () async throws -> [Graph.Edge]
+
     /// A card, made. The client says which of the two things it was handed — a link, or something
     /// the user wrote — and nothing more; what the link turns out to *be* is read off the page by
     /// the backend, never guessed here (D4).
@@ -83,6 +87,16 @@ extension MyMindAPIClient: DependencyKey {
                     cards: found.cards.map(Card.init),
                     exact: Set(found.exact)
                 )
+            },
+            graph: {
+                // The wire's `kind` is a free string. An edge whose kind we do not recognise is
+                // dropped rather than guessed at: the renderer draws each kind differently because
+                // they *mean* different things, and a connection we cannot name is one we cannot
+                // honestly draw.
+                try await client.graph().compactMap { edge in
+                    guard let kind = Graph.Edge.Kind(rawValue: edge.kind) else { return nil }
+                    return Graph.Edge(a: edge.a, b: edge.b, kind: kind, weight: edge.weight)
+                }
             },
             create: { capture in
                 Card(

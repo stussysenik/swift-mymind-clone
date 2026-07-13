@@ -347,14 +347,24 @@ struct FeedReducerTests {
             initialState: FeedReducer.State(cards: [card("a"), card("b")], status: .loaded)
         ) {
             FeedReducer()
+        } withDependencies: {
+            // Opening a card asks what it is about (§7.2). Nothing is claimed about the answer here.
+            $0.myMindAPI.similar = { _ in [] }
         }
 
-        await store.send(.examining("b")) { $0.examining = "b" }
+        await store.send(.examining("b")) {
+            $0.examining = "b"
+            $0.similar = FeedReducer.Similar(of: "b")
+        }
         // Resolved through `cards` rather than held alongside them: a card edited while it is
         // open is edited *while it is open*, with nothing to keep in sync.
         #expect(store.state.examined == card("b"))
+        await store.receive(.neighbours("b", []))
 
-        await store.send(.examining(nil)) { $0.examining = nil }
+        await store.send(.examining(nil)) {
+            $0.examining = nil
+            $0.similar = nil
+        }
         #expect(store.state.examined == nil)
     }
 

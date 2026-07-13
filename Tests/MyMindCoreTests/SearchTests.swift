@@ -55,7 +55,7 @@ struct SearchTests {
         await store.receive(.searched("swift", .found(Found(matches: [card("a")], related: [])))) {
             $0.search?.asked = "swift"
             $0.search?.matches = ["a"]
-            $0.search?.found = [card("a")]
+            $0.found = [card("a")]
         }
 
         #expect(
@@ -111,7 +111,7 @@ struct SearchTests {
         await store.receive(.searched("swift", .found(Found(matches: [card("a")], related: [])))) {
             $0.search?.asked = "swift"
             $0.search?.matches = ["a"]
-            $0.search?.found = [card("a")]
+            $0.found = [card("a")]
         }
     }
 
@@ -180,7 +180,7 @@ struct SearchTests {
             $0.search?.asked = "swift"
             $0.search?.matches = ["shelved", "archived"]
             // Only the one the shelf has not got.
-            $0.search?.found = [card("archived")]
+            $0.found = [card("archived")]
         }
 
         #expect(store.state.matches.map(\.id) == ["shelved", "archived"])
@@ -197,7 +197,7 @@ struct SearchTests {
         // And one typed on a card only the search is holding lands there, since nothing else has it.
         await store.send(.tagsEdited("archived", ["old"])) {
             $0.agreed["archived"] = []
-            $0.search?.found[id: "archived"]?.tags = ["old"]
+            $0.found[id: "archived"]?.tags = ["old"]
         }
         await store.receive(.tagsSettled("archived", ["old"], .saved)) {
             $0.agreed["archived"] = ["old"]
@@ -249,7 +249,7 @@ struct SearchTests {
         await store.receive(.searched("swift", .found(Found(matches: [card("a")], related: [])))) {
             $0.search?.asked = "swift"
             $0.search?.matches = ["a"]
-            $0.search?.found = [card("a")]
+            $0.found = [card("a")]
         }
 
         await store.send(.searchEdited("")) { $0.search = FeedReducer.Search() }
@@ -277,7 +277,7 @@ struct SearchTests {
         await store.receive(.searched("swift", .found(Found(matches: [card("a")], related: [])))) {
             $0.search?.asked = "swift"
             $0.search?.matches = ["a"]
-            $0.search?.found = [card("a")]
+            $0.found = [card("a")]
         }
 
         await store.send(.searchEdited("swifty")) { $0.search?.query = "swifty" }
@@ -333,12 +333,12 @@ struct SearchTests {
         await store.send(.searched("example", .found(Found(matches: [pending], related: [])))) {
             $0.search?.asked = "example"
             $0.search?.matches = ["p"]
-            $0.search?.found = [pending]
+            $0.found = [pending]
         }
 
         await clock.advance(by: FeedReducer.enrichmentInterval)
         await store.receive(.enriched(read)) {
-            $0.search?.found[id: "p"] = read
+            $0.found[id: "p"] = read
         }
 
         #expect(store.state.matches.first?.title == "Example Domain")

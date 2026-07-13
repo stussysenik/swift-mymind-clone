@@ -248,6 +248,75 @@ public struct MyMindClient: Sendable {
         case .undocumented(let status, _): throw MyMindClientError.unexpectedStatus(status)
         }
     }
+
+    /// The cards the backend's vector index says this one is nearest to.
+    ///
+    /// It answers about the **whole mind**, exactly as search does — verified live: asked for the
+    /// neighbours of a card on the feed, it named an *archived* one. So a neighbour is not a card on
+    /// any particular shelf, and what that costs the caller is stated in D21.
+    ///
+    /// It excludes the card itself, and it applies no similarity floor: on a six-card corpus it
+    /// returns all five of the others. That is the honest shape of a KNN — `k` nearest, not "the ones
+    /// that are close enough" — and this client does not invent a threshold to make it look cleverer
+    /// than it is. Ranking the cards is the one thing in this system that has *read* them; second-
+    /// guessing it here would be the same mistake D19 refused.
+    ///
+    /// `k` is left to the contract's own default of 8. A number this client picked would be a number
+    /// this client would then have to defend.
+    public func similar(id: String) async throws -> [Components.Schemas.Card] {
+        let response = try await client.getV1CardsByIdSimilar(path: .init(id: id))
+
+        switch response {
+        case .ok(let ok):
+            return try ok.body.json.cards
+        case .notFound:
+            throw MyMindClientError.unexpectedStatus(404)
+        case .undocumented(let status, _):
+            throw MyMindClientError.unexpectedStatus(status)
+        }
+    }
+
+    /// What became of a weave.
+    ///
+    /// The 502 is a case rather than an error because it is a **normal outcome**, in the same way a
+    /// wrong password is: the backend reached its model, the model did not answer, and there is no
+    /// fallback behind it — deliberately, per the contract. That is a fact the screen renders, not an
+    /// exception the screen guesses at.
+    public enum WeaveResult: Equatable {
+        case woven(Components.Schemas.Card)
+        /// The synthesis did not happen. Nothing was created, and nothing is wrong with the cards.
+        case unanswered
+    }
+
+    /// Two to twelve cards, synthesized into one new note.
+    ///
+    /// This does not create an *edge* — the contract has no way to. It creates a card, tagged
+    /// `woven`, whose `metadata.sources` names the cards it came from. Which makes it the only
+    /// connection in this system a person actually asserted, and the reason the graph can draw it
+    /// (D19).
+    ///
+    /// The 2–12 bound is the contract's (`minItems`/`maxItems`), and a body outside it comes back
+    /// 422. That is a disagreement between this client and the server rather than news for the user,
+    /// so it throws: the surface that offers the weave is what keeps the bound, and the reducer is
+    /// never asked to send an impossible body.
+    ///
+    /// `intent` — the free-text steer the contract also accepts — is not sent. §7 asks for a weave,
+    /// not for a prompt box, and a field with no surface driving it is a parameter the app would be
+    /// declaring and never meaning.
+    public func weave(cardIDs: [String]) async throws -> WeaveResult {
+        let response = try await client.postV1Weave(body: .json(.init(card_ids: cardIDs)))
+
+        switch response {
+        case .ok(let ok):
+            return .woven(try ok.body.json)
+        case .badGateway:
+            return .unanswered
+        case .unprocessableContent:
+            throw MyMindClientError.unexpectedStatus(422)
+        case .undocumented(let status, _):
+            throw MyMindClientError.unexpectedStatus(status)
+        }
+    }
 }
 
 public enum MyMindClientError: Error, Equatable {

@@ -45,6 +45,7 @@ struct CardDetail: View {
                     prose
                     link
                     tags
+                    similar
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(CardMetrics.detailPadding)
@@ -157,19 +158,73 @@ struct CardDetail: View {
         }
     }
 
+    /// What the mind says this card is about.
+    ///
+    /// The one connection this client does not compute — it is the server's vector index, its
+    /// ranking, its order, and re-sorting it here would be second-guessing the only thing in the
+    /// system that has actually read the cards (D19).
+    ///
+    /// It appears when it has something to say and not before, and — this is the part that matters —
+    /// it stays away when it has nothing. There is no "Nothing is similar to this", because that
+    /// would be a claim, and a request that never came back would make it a false one (§5.2's rule,
+    /// pointed at a question the *app* asked rather than the user). An absent section claims nothing.
+    ///
+    /// A neighbour can be on any shelf — the backend answers about the whole mind, and really does
+    /// hand back archived cards — so these tiles offer no moves. That is not a special case for this
+    /// screen: it falls straight out of `moves(for:)`, which asks where the card is rather than which
+    /// wall it is on (D21).
+    @ViewBuilder
+    private var similar: some View {
+        let neighbours = store.neighbours
+
+        if !neighbours.isEmpty, mediaWidth > 0 {
+            VStack(alignment: .leading, spacing: 16) {
+                Divider()
+
+                Heading(
+                    title: "Similar",
+                    detail: "Your mind says this card is about the same things as these."
+                )
+
+                // The same wall, so a neighbour looks exactly like a card looks everywhere else —
+                // because it *is* one. Tapping it opens it: the app has one open card, so the
+                // neighbour becomes the card you are looking at, and its own neighbours are asked
+                // for in turn. A woven card's neighbourhood is a particularly good place to land —
+                // it is standing among the cards it was made from.
+                Wall(
+                    cards: neighbours,
+                    subject: "similar.\(card.id)",
+                    moves: { store.state.moves(for: $0) },
+                    columnWidth: Wall.columnWidth(in: mediaWidth),
+                    namespace: medium,
+                    open: { store.send(.examining($0)) },
+                    move: { store.send(.moved($0, $1)) }
+                )
+            }
+            // A container, not a leaf. An identifier on a plain `VStack` propagates down and paints
+            // over the identifiers its children already carry — which would take every neighbour's
+            // own name off it, and with it the only way anything has of tapping one.
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(AccessibilityID.similar)
+        }
+    }
+
     /// The same moves the tile offers, offered to the card you are actually holding. Sending one
     /// closes this screen — the reducer takes the card off the shelf, and a detail over a card
     /// that is no longer there has nothing left to be about.
     ///
-    /// A card opened out of a search has none, and so has no menu: a search is a question about the
-    /// whole mind, and its answers are not standing on any shelf to be moved off (D18). Its tags are
-    /// still its own — a tag is a fact about the card, and a move is a sentence about a shelf.
+    /// A card the shelf is not holding has none, and so has no menu — the card a search turned up,
+    /// or the neighbour this card is standing next to. It is not on any shelf we can name, so there
+    /// is nowhere to send it *from* (D21). Its tags are still its own: a tag is a fact about the
+    /// card, and a move is a sentence about a shelf.
     @ToolbarContentBuilder
     private var moveMenu: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
-            if !store.moves.isEmpty {
+            let moves = store.state.moves(for: card.id)
+
+            if !moves.isEmpty {
                 Menu {
-                    MoveButtons(card: card.id, moves: store.moves) { move in
+                    MoveButtons(card: card.id, moves: moves) { move in
                         store.send(.moved(card.id, move))
                     }
                 } label: {

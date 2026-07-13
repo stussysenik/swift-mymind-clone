@@ -22,10 +22,33 @@ enum Fixture {
         /// Which seeded cards actually carry a medium — so the media journey opens one that has
         /// something to open, rather than whichever card happened to be first.
         let imageURL: String?
+        /// The cards this one was woven from. The weave journey's only handle on the card it made:
+        /// the id is the server's to mint and the title is the *model's* to invent, so what it was
+        /// made from is the one fact the test and the backend both already know.
+        let sources: [String]
 
         enum CodingKeys: String, CodingKey {
-            case id, title, tags, url
+            case id, title, tags, url, metadata
             case imageURL = "image_url"
+        }
+
+        private enum MetadataKeys: String, CodingKey {
+            case sources
+        }
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try container.decode(String.self, forKey: .id)
+            title = try container.decodeIfPresent(String.self, forKey: .title)
+            tags = try container.decode([String].self, forKey: .tags)
+            url = try container.decodeIfPresent(String.self, forKey: .url)
+            imageURL = try container.decodeIfPresent(String.self, forKey: .imageURL)
+
+            // `metadata` is an open object and a card that is not a weave has no `sources` in it.
+            // Absent is empty, never a failure to decode: a fixture card must not fail to exist
+            // because of a field only one journey reads.
+            let metadata = try container.nestedContainer(keyedBy: MetadataKeys.self, forKey: .metadata)
+            sources = (try? metadata.decode([String].self, forKey: .sources)) ?? []
         }
     }
 
@@ -49,6 +72,30 @@ enum Fixture {
         let list = request("/v1/cards/?view=\(shelf)&limit=200", method: "GET", token: token, body: nil)
         let (page, _) = try await URLSession.shared.data(for: list)
         return try JSONDecoder().decode(Page.self, from: page).cards
+    }
+
+    /// The card the backend's vector index calls this one's nearest neighbour.
+    ///
+    /// Asked of the backend rather than assumed, because *which* card is nearest is the index's claim
+    /// and not this client's: a journey that hardcoded the answer would be testing an embedding it
+    /// does not own, and would break the day the model changes without anything being wrong.
+    static func neighbour(of id: String) async throws -> String {
+        struct Session: Decodable { let token: String }
+        struct Neighbours: Decodable { let cards: [Card] }
+
+        let signIn = request("/v1/auth/signin", method: "POST", token: nil, body: [
+            "email": email, "password": password,
+        ])
+        let (session, _) = try await URLSession.shared.data(for: signIn)
+        let token = try JSONDecoder().decode(Session.self, from: session).token
+
+        let ask = request("/v1/cards/\(id)/similar", method: "GET", token: token, body: nil)
+        let (found, _) = try await URLSession.shared.data(for: ask)
+        let cards = try JSONDecoder().decode(Neighbours.self, from: found).cards
+
+        struct NoNeighbours: Error {}
+        guard let nearest = cards.first else { throw NoNeighbours() }
+        return nearest.id
     }
 
     /// Takes a card the journey made back out of the feed.

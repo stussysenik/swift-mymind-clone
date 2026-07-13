@@ -113,6 +113,7 @@ struct GraphReducerTests {
             FeedReducer()
         } withDependencies: {
             $0.myMindAPI.graph = { [] }
+            $0.myMindAPI.similar = { _ in [] }
         }
 
         await store.send(.graphOpened) {
@@ -123,8 +124,15 @@ struct GraphReducerTests {
         // The very same action a tile sends. A node is not a copy of a card — it *is* the card, so
         // the tags edited from a graph are the tags on the shelf, by construction rather than by
         // remembering to update two places (D18, D19).
-        await store.send(.examining("b")) { $0.examining = "b" }
+        //
+        // And the card opened from a node asks what it is about, exactly as one opened from a tile
+        // does: the ask hangs off *opening a card*, not off the screen the card was opened from.
+        await store.send(.examining("b")) {
+            $0.examining = "b"
+            $0.similar = FeedReducer.Similar(of: "b")
+        }
         #expect(store.state.examined == card("b"))
+        await store.receive(.neighbours("b", []))
     }
 
     @Test("closing the graph puts it down")

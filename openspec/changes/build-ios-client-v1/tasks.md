@@ -106,8 +106,17 @@ are implemented first; this change consumes them.
       data structure attached.
 
 ## 7. Intelligence surface (verify: live weave + similar against backend)
-- [ ] 7.1 Multi-select → `POST /v1/weave` flow; honest 502 failure state with retry
-- [ ] 7.2 Similar-cards section in detail via `GET /v1/cards/:id/similar`
+- [x] 7.1 Multi-select → `POST /v1/weave` flow; honest 502 failure state with retry. Choosing is a
+      mode, not a gesture: while it is on, the toolbar puts its other doors away and offers only the
+      way out, because the user is in the middle of one sentence. The bar that counts the chosen
+      stands in the *one* place anything at the bottom of the feed may stand — it never appears
+      beside the undo toast, and it cannot, since a move cannot be made while choosing (D21).
+      That place is a safe-area inset rather than an overlay: iOS 26 floats the search field down
+      there, and a bar laid *over* the feed lands on top of it. No test could have said so; the
+      screen said it immediately.
+- [x] 7.2 Similar-cards section in detail via `GET /v1/cards/:id/similar`. Which cards are neighbours
+      is the index's claim, not ours — so the journey asks the backend which one to expect rather
+      than asserting a particular card, which would test the embedding instead of this client.
 
 ## 8. Craft pass (verify: design review against 60fps.design mymind captures)
 - [ ] 8.1 Interruptible spring audit: every transition redirectable mid-flight, gesture velocity fed in

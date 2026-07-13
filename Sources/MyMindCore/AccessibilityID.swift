@@ -94,4 +94,23 @@ public enum AccessibilityID {
     /// journey that sees this has proof the write landed.
     public static let undoToast = "feed.undo.toast"
     public static let undo = "feed.undo"
+
+    /// The weave: the way in, the way out, the bar that says what has been chosen, and the word that
+    /// makes it one card. A card is *chosen* through its own name — `card(id)` — because the tile the
+    /// user taps to pick it is the tile they would otherwise tap to open it.
+    public static let weave = "feed.weave"
+    public static let weaveCancel = "feed.weave.cancel"
+    public static let weaveBar = "feed.weave.bar"
+    public static let weaveCount = "feed.weave.count"
+    public static let weaveSubmit = "feed.weave.submit"
+    /// The question is out. This is the app being busy on the user's behalf — and the one thing that
+    /// tells a journey the weave really left the device.
+    public static let weaveAsking = "feed.weave.asking"
+    /// Shown only when the synthesis did not happen. Nothing was saved; the cards are still chosen.
+    public static let weaveFailure = "feed.weave.failure"
+
+    /// The neighbourhood of the open card. It has no empty state and no failure state, by design —
+    /// an absent section claims nothing, where "nothing is similar to this" would be a claim. So a
+    /// journey asserts on its *presence*, which is the only thing it ever says.
+    public static let similar = "card.detail.similar"
 }

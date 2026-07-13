@@ -51,6 +51,20 @@ public struct MyMindAPIClient: Sendable {
     /// they are one idea: the card is not where it was.
     public var move: @Sendable (_ id: Card.ID, _ move: Card.Move) async throws -> Void
 
+    /// The cards the server says this one is about — its vector index, its ranking, its order.
+    ///
+    /// The one kind of connection this client will not invent (D19), asked for the one card the user
+    /// is actually holding open. It answers about the whole mind, so a neighbour can be sitting on
+    /// any shelf — which is a fact about the card and not about this screen (D21).
+    public var similar: @Sendable (_ id: Card.ID) async throws -> [Card]
+
+    /// Two to twelve cards, made into one.
+    ///
+    /// The only connection in this system a person actually asserted — and the only write in this
+    /// client whose result *cannot be guessed*: there is no optimistic card to show, because nothing
+    /// on this device knows what the synthesis will say (D22).
+    public var weave: @Sendable (_ ids: [Card.ID]) async throws -> Woven
+
     /// Fires when the backend rejects our token. The middleware has already cleared it
     /// by the time this arrives — the app's only job is to stop pretending it has a
     /// session. Coalesced to the newest event: a burst of concurrent 401s is still one
@@ -114,6 +128,13 @@ extension MyMindAPIClient: DependencyKey {
                 case .archive: try await client.archive(id: id)
                 case .trash: try await client.trash(id: id)
                 case .restore: try await client.restore(id: id)
+                }
+            },
+            similar: { try await client.similar(id: $0).map(Card.init) },
+            weave: { ids in
+                switch try await client.weave(cardIDs: ids) {
+                case let .woven(card): .card(Card(card))
+                case .unanswered: .unanswered
                 }
             },
             unauthorizedEvents: { events }

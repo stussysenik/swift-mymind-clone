@@ -85,6 +85,28 @@ public struct FeedReducer {
         /// field down, and the wall showing the shelf.
         public var search: Search?
 
+        /// Every card the app has learned about that this shelf does not hold.
+        ///
+        /// One pen, not one per question, and that is load-bearing rather than tidy. A search reaches
+        /// the whole mind and a neighbourhood does too, so both hand back cards from other shelves —
+        /// and the neighbours of an open card include cards you can *open*, whose own neighbours you
+        /// can open in turn. A pen that belonged to the question would evict the card the user was
+        /// standing on the moment they stepped to the next one (D20).
+        ///
+        /// A card enters once and is never overwritten: a second copy of a card the app is already
+        /// holding is not news, and taking it would silently discard a tag the user typed and the
+        /// server has not confirmed yet (D13). The shelf's card always wins the lookup, so a card in
+        /// both places is still one card — read once, written once, rendered once (D18).
+        public var found: IdentifiedArrayOf<Card> = []
+
+        /// The cards the user is holding together to be woven, if they are choosing any. `nil` is a
+        /// wall you browse rather than one you are picking from.
+        public var weaving: Weaving?
+
+        /// What the server says the open card is about. Goes with the card: one card is open, so one
+        /// question is out (D18).
+        public var similar: Similar?
+
         /// The shelf, drawn as what connects it. `nil` is the graph closed.
         ///
         /// Held rather than computed, for two reasons that both matter. `Graph.of` weighs every
@@ -102,11 +124,11 @@ public struct FeedReducer {
 
         /// A card, wherever the app is holding it.
         ///
-        /// The shelf holds the cards of the shelf. A search holds only the cards the shelf has *not*
-        /// got — so the shelf's card always wins this lookup, and a card that turns up in both is one
-        /// card: read once, written once, rendered once (D18).
+        /// Two places, and only two: the shelf, and the pen of cards the shelf has not got. The
+        /// shelf's card always wins, so a card that turns up in both is one card — read once, written
+        /// once, rendered once (D18, D20).
         public func card(_ id: Card.ID) -> Card? {
-            cards[id: id] ?? search?.found[id: id]
+            cards[id: id] ?? found[id: id]
         }
 
         /// Changes a card wherever it lives. Every write in this reducer goes through here, which is
@@ -116,9 +138,22 @@ public struct FeedReducer {
             if var card = cards[id: id] {
                 change(&card)
                 cards[id: id] = card
-            } else if var card = search?.found[id: id] {
+            } else if var card = found[id: id] {
                 change(&card)
-                search?.found[id: id] = card
+                found[id: id] = card
+            }
+        }
+
+        /// Takes cards into the pen — the ones the shelf has not got, and does not already hold.
+        ///
+        /// Insert-if-absent, never overwrite. A card the app is already holding *is* the card, and a
+        /// fresher copy of it arriving as the answer to some other question is not news worth taking:
+        /// it would silently roll back a tag the user typed a moment ago and the server has not
+        /// confirmed. What keeps a card current is the enrichment poll and the user's own writes,
+        /// both of which go through `write` and both of which know about D13.
+        mutating func keep(_ cards: [Card]) {
+            for card in cards where self.card(card.id) == nil {
+                found.append(card)
             }
         }
 
@@ -126,18 +161,40 @@ public struct FeedReducer {
         public var matches: [Card] { (search?.matches ?? []).compactMap(card) }
         public var related: [Card] { (search?.related ?? []).compactMap(card) }
 
-        /// The moves the wall offers a card.
+        /// The neighbours of the open card, in the server's order.
+        public var neighbours: [Card] { (similar?.neighbours ?? []).compactMap(card) }
+
+        /// The moves offered on a card.
         ///
-        /// The shelf's, when you are standing on a shelf — and **none at all** while you are
-        /// searching. A move is a sentence about a shelf ("take this off the feed"), and a search is
-        /// a question about the whole mind: its answers come from wherever they live, so offering to
-        /// archive one would be the app guessing which shelf the card is on. The contract does in
-        /// fact say (`archived_at`, `deleted_at`), and reading it is what would let search move
-        /// cards — recorded as task 5.3 rather than faked here.
-        public var moves: [Card.Move] { search == nil ? lifecycle.moves : [] }
+        /// A fact about **where the card is**, not about which screen you are looking at — which is
+        /// what D18 was really saying, one level up. The shelf's moves belong to the cards the shelf
+        /// holds. A card that came back from a search, or was named as a neighbour of an open card,
+        /// is not standing on this shelf and may not be standing on any: offering to archive it would
+        /// be the app guessing, and the guess is a 404 waiting to happen.
+        ///
+        /// Stated this way it also closes a hole the old screen-shaped rule left open: a neighbour
+        /// from the *archive*, opened from a card on the feed, would otherwise have been offered the
+        /// feed's moves (D21). The contract does say where a card lives (`archived_at`,
+        /// `deleted_at`); reading it is the one change that would give every one of these cards its
+        /// moves back, and it is still task 5.3.
+        ///
+        /// And nothing is on offer while the user is choosing cards to weave: a long press in the
+        /// middle of picking is not a move, it is the wrong sentence entirely.
+        public func moves(for id: Card.ID) -> [Card.Move] {
+            guard weaving == nil, cards[id: id] != nil else { return [] }
+            return lifecycle.moves
+        }
 
         public var examined: Card? {
             examining.flatMap(card)
+        }
+
+        /// Nothing is open. The neighbourhood goes with the card — it was a question *about* the
+        /// card, and there is no longer a card for it to be about. (The effect that was asking is
+        /// cancelled alongside; a `mutating` cannot do that, and the two callers below both do.)
+        mutating func close() {
+            examining = nil
+            similar = nil
         }
 
         public init(
@@ -238,6 +295,19 @@ public struct FeedReducer {
         case enriched(Card)
         /// A card was opened, or closed. `nil` closes.
         case examining(Card.ID?)
+        /// What the server says the card the user has open is about. Carries whose neighbours these
+        /// are, so an answer about a card they have since navigated past is recognised as stale.
+        /// Empty is what a failure sends, too — see `Similar`.
+        case neighbours(Card.ID, [Card])
+        /// Choosing cards to weave: begun, abandoned, and a card taken or let go.
+        case weaveOpened
+        case weaveDismissed
+        case weaveToggled(Card.ID)
+        /// The user has asked for the cards they chose to be made into one.
+        case weaveSubmitted
+        /// What became of that. There is no optimism to settle here — until this lands, the card does
+        /// not exist even in principle (D22).
+        case weaveSettled(WeaveOutcome)
         /// The tags the user has just said this card should have. The whole set, not a delta.
         case tagsEdited(Card.ID, [String])
         /// What became of the write of *these* tags. Carrying the set is what lets a settlement
@@ -272,6 +342,12 @@ public struct FeedReducer {
         case failed
     }
 
+    /// What became of a weave: the card, or the reason there isn't one.
+    public enum WeaveOutcome: Equatable, Sendable {
+        case woven(Card)
+        case failed(Weaving.Failure)
+    }
+
     private enum CancelID: Hashable {
         case load
         /// Per card, so an edit to one card never cancels an edit to another.
@@ -287,6 +363,11 @@ public struct FeedReducer {
         /// Closing the graph stops the ask for the server's edges: they are only ever merged into a
         /// graph that is on screen.
         case graph
+        /// One card is open, so one neighbourhood is out — and it is the open card's. Shared and
+        /// `cancelInFlight`, exactly as the search is, and for exactly the same reason.
+        case similar
+        /// A weave the user walked away from is a weave nobody is waiting on.
+        case weave
     }
 
     /// How long the field waits for the hand to stop.
@@ -320,7 +401,46 @@ public struct FeedReducer {
 
             case let .examining(id):
                 state.examining = id
-                return .none
+
+                // The card is closed, so the question about it is not worth asking. Nothing is out,
+                // and nothing is held.
+                guard let id else {
+                    state.similar = nil
+                    return .cancel(id: CancelID.similar)
+                }
+
+                // The section goes the instant the card does, rather than lingering over the next
+                // card with the last one's neighbours in it — which is what a shared `cancelInFlight`
+                // id buys and a per-card one would not.
+                state.similar = Similar(of: id)
+
+                return .run { [api] send in
+                    await send(.neighbours(id, try await api.similar(id)))
+                } catch: { error, send in
+                    guard !MyMindError.isUnauthorized(error) else { return }
+                    // The app asked this question, not the user. They opened a card; they did not ask
+                    // what it was like. So a neighbourhood that never came back is not a failure the
+                    // screen owes them a sentence about — it is a section that simply is not there,
+                    // and an absent section claims nothing.
+                    await send(.neighbours(id, []))
+                }
+                .cancellable(id: CancelID.similar, cancelInFlight: true)
+
+            case let .neighbours(id, cards):
+                // News about a card the user has already navigated past — they stepped from one
+                // neighbour to the next while this was in flight. Cancellation is a request to stop,
+                // not a guarantee of silence (D13).
+                guard state.similar?.of == id else { return .none }
+
+                // A neighbour can be on any shelf — the backend answers about the whole mind, and it
+                // really does hand back archived cards. The ones this shelf has not got are kept, so
+                // they can be opened; the ones it has are already the shelf's, and stay the shelf's.
+                state.keep(cards)
+                state.similar?.neighbours = cards.map(\.id)
+
+                // A neighbour the backend is still reading is a card we are still waiting on, wherever
+                // we came across it (§4.2).
+                return .merge(cards.map(watch))
 
             case .graphOpened:
                 // Drawn from the cards on the shelf, because the cards are where the connections
@@ -363,10 +483,10 @@ public struct FeedReducer {
                 return .none
 
             case .searchDismissed:
-                // The cards the search was holding go with it — they were the answer to a question
-                // nobody is asking any more. A card of them that was open closes with them, because
-                // `examined` resolves through the two places a card can live and this was the only
-                // one holding it.
+                // The question goes, and with it the answer: the ids the wall was packing. The
+                // *cards* stay in the pen, and that is not a leak — the pen is not a screen. Nothing
+                // renders it; it is only where a card lives when the shelf is not holding it, and one
+                // of those cards may well be the card the user is standing on right now (D20).
                 state.search = nil
                 return .cancel(id: CancelID.search)
 
@@ -415,11 +535,9 @@ public struct FeedReducer {
                     search.matches = found.matches.map(\.id)
                     search.related = found.related.map(\.id)
                     // A card the shelf already holds is *the shelf's* card; the search only names it.
-                    // What the search keeps is what the shelf has not got — the archived, the trashed,
-                    // the pages the walk has not reached — so no card is ever held twice (D18).
-                    search.found = IdentifiedArray(
-                        uniqueElements: found.cards.filter { state.cards[id: $0.id] == nil }
-                    )
+                    // What is kept is what nothing else is holding — the archived, the trashed, the
+                    // pages the walk has not reached — so no card is ever held twice (D18, D20).
+                    state.keep(found.cards)
 
                 case .failed:
                     search.failed = true
@@ -433,7 +551,7 @@ public struct FeedReducer {
 
                 // A card the backend is still reading is a card we are still waiting on — and where
                 // we happened to *find* it is not a fact about the card (§4.2).
-                return .merge(state.search?.found.map(watch) ?? [])
+                return .merge(state.found.map(watch))
 
             case .captureOpened:
                 state.composing = Composing()
@@ -489,6 +607,79 @@ public struct FeedReducer {
                 state.composing = Composing(text: draft.capture.text, refused: true)
                 return .none
 
+            case .weaveOpened:
+                // The same guard the search field carries, for the same reason: SwiftUI drives a
+                // presentation binding by *setting* it, including on renders where nothing changed,
+                // and an open that started the selection over would throw away the cards the user had
+                // already picked.
+                guard state.weaving == nil else { return .none }
+                state.weaving = Weaving()
+                return .none
+
+            case .weaveDismissed:
+                state.weaving = nil
+                return .cancel(id: CancelID.weave)
+
+            case let .weaveToggled(id):
+                // Only a card the shelf is actually holding. The wall the user is picking from is the
+                // shelf, and a weave is a sentence about cards that are in front of them.
+                guard state.cards[id: id] != nil else { return .none }
+                state.weaving?.toggle(id)
+                return .none
+
+            case .weaveSubmitted:
+                guard let weaving = state.weaving, weaving.isWeavable else { return .none }
+                state.weaving?.status = .asking
+
+                // Nothing is inserted in the feed, and that is the whole of D22. A capture is a fact
+                // the user made — the card is theirs the instant they say save, and the POST is only
+                // how the server finds out. A weave is a *question*, and its answer does not exist
+                // yet, not even in principle: no card on this device knows what the synthesis will
+                // say. There is nothing honest to show, so nothing is shown.
+                return .run { [api] send in
+                    switch try await api.weave(weaving.chosen) {
+                    case let .card(card):
+                        await send(.weaveSettled(.woven(card)))
+                    case .unanswered:
+                        await send(.weaveSettled(.failed(.unanswered)))
+                    }
+                } catch: { error, send in
+                    guard !MyMindError.isUnauthorized(error) else { return }
+                    await send(
+                        .weaveSettled(.failed(MyMindError.isUnreachable(error) ? .unreachable : .unexpected))
+                    )
+                }
+                .cancellable(id: CancelID.weave, cancelInFlight: true)
+
+            case let .weaveSettled(.woven(card)):
+                // The user walked off the shelf, or out of the selection, while their mind was being
+                // made up. The card is still made — the next load of the feed is where they meet it.
+                guard state.weaving != nil else { return .none }
+
+                state.weaving = nil
+                // The head of the feed, where the backend keeps it too: the shelf comes back newest
+                // first, so the card they just made is the card they just saw.
+                state.cards.insert(card, at: 0)
+
+                // And it opens. A weave is the one card in this app the user asked a question to get
+                // — leaving it face-down on the wall would be answering them and not saying so.
+                // Opening it is what asks for its neighbours, and a woven card's neighbours are the
+                // cards it was woven from, which is a rather good place to land.
+                return .merge(
+                    watch(card),
+                    .send(.examining(card.id))
+                )
+
+            case let .weaveSettled(.failed(failure)):
+                guard state.weaving != nil else { return .none }
+
+                // The cards the user chose are still chosen. A failure that also cleared the
+                // selection would charge them for the server's silence — and the retry is one tap,
+                // on the very cards they picked. No local synthesis is attempted, here or anywhere:
+                // the backend has no fallback by design, and neither does this.
+                state.weaving?.status = .refused(failure)
+                return .none
+
             case let .enriched(card):
                 // A card that left the shelf while we were waiting on it does not come back for
                 // this. The poll is a *read*, and a read does not get to overrule a move.
@@ -509,7 +700,7 @@ public struct FeedReducer {
             case let .lifecycleSelected(lifecycle):
                 guard lifecycle != state.lifecycle else { return .none }
                 // Whatever you were looking at is not on this shelf.
-                state.examining = nil
+                state.close()
                 // The old shelf's cards are not this shelf's cards. Leaving them up while
                 // the new ones load would show the user their archive labelled as their
                 // feed — briefly, and wrongly.
@@ -536,12 +727,21 @@ public struct FeedReducer {
                 // resolved against the shelf that is now being torn down: half its cards would
                 // resolve to nothing and quietly vanish from the wall.
                 state.search = nil
+                // The pen goes with them. It is the cards *this* shelf did not hold, and there is no
+                // longer a this shelf — every question that put a card in it has just been ended, and
+                // keeping them would be the app hoarding the answers to questions nobody asked.
+                state.found = []
+                // A weave is a sentence about cards in front of you. Walk away from them and there is
+                // no sentence — and the cards chosen are cards on a shelf you have left.
+                state.weaving = nil
                 // And nothing on this shelf is worth waiting on any more: the cards being waited on
                 // are gone from the screen, so the asking stops with them.
                 return .merge(
                     .cancel(id: CancelID.undo),
                     .cancel(id: CancelID.enrichment),
                     .cancel(id: CancelID.search),
+                    .cancel(id: CancelID.similar),
+                    .cancel(id: CancelID.weave),
                     load(lifecycle)
                 )
 
@@ -570,8 +770,9 @@ public struct FeedReducer {
 
                 // A card you are looking at that is no longer on this shelf is not a card you are
                 // looking at. The detail leaves with the card rather than hanging over the hole
-                // where it was.
-                if state.examining == id { state.examining = nil }
+                // where it was — and the question about its neighbours leaves with the detail.
+                let closing = state.examining == id
+                if closing { state.close() }
 
                 state.moveFailure = nil
                 state.departing[id] = Departure(card: card, index: index)
@@ -585,6 +786,7 @@ public struct FeedReducer {
                 // just made. The request is how the server finds out, not how we do.
                 return .merge(
                     .cancel(id: CancelID.undo),
+                    closing ? .cancel(id: CancelID.similar) : .none,
                     .run { [api] send in
                         try await api.move(id, move)
                         await send(.moveSettled(id, move, .saved))

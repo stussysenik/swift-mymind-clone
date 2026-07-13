@@ -27,9 +27,10 @@ struct FeedView: View {
     var body: some View {
         NavigationStack {
             content
-                .navigationTitle(store.lifecycle.title)
+                .navigationTitle(store.weaving == nil ? store.lifecycle.title : "Choose cards")
                 .toolbar {
                     captureButton
+                    weaveButton
                     graphButton
                     shelfMenu
                 }
@@ -69,8 +70,15 @@ struct FeedView: View {
                     .textInputAutocapitalization(.never)
                 #endif
                 .autocorrectionDisabled()
-                .overlay(alignment: .bottom) { toast }
+                // An inset, not an overlay. iOS 26 floats the search field at the bottom of the
+                // screen, and a bar laid *over* the feed lands on top of it — which is a defect no
+                // test could have told me and the screen said immediately. A safe-area inset is the
+                // platform's own answer: the bar sits above the field, and the wall behind it gives
+                // up exactly as much room as the bar takes, so the last card is reachable rather
+                // than sitting underneath the thing that is talking about it.
+                .safeAreaInset(edge: .bottom) { toast }
                 .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.85), value: store.undo)
+                .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.85), value: store.weaving)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .sheet(
@@ -234,26 +242,49 @@ struct FeedView: View {
                 cards: cards,
                 drafts: drafts,
                 subject: subject,
-                // Which moves are on offer is the *wall's* to say, not the tile's: on a shelf they
-                // are the shelf's moves, and in a search there are none.
-                moves: store.moves,
+                // Which moves a card is offered is a fact about *that card* — whether this shelf is
+                // holding it — so the wall asks per card rather than being handed one answer for all
+                // of them (D21).
+                moves: { store.state.moves(for: $0) },
+                // What the user is picking, if they are picking. A wall in a search is never one you
+                // pick from: a weave is made out of the shelf in front of you.
+                chosen: store.weaving.map { Set($0.chosen) },
                 columnWidth: columnWidth,
                 namespace: self.cards,
-                open: { store.send(.examining($0)) },
+                open: { store.send(store.weaving == nil ? .examining($0) : .weaveToggled($0)) },
                 move: { store.send(.moved($0, $1)) }
             )
         }
     }
 
+    /// The one thing at the bottom of the feed. Never both at once, and they cannot be: an undo is
+    /// an offer about a move, and the weave bar only exists while the user is choosing — which is a
+    /// mode in which no move can be made (D21).
     @ViewBuilder
     private var toast: some View {
-        if let undo = store.undo {
+        if let weaving = store.weaving {
+            WeaveBar(
+                weaving: weaving,
+                weave: { store.send(.weaveSubmitted) },
+                cancel: { store.send(.weaveDismissed) }
+            )
+            .padding(.horizontal, CardMetrics.gutter)
+            .padding(.bottom, 12)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        } else if let undo = store.undo {
             UndoToast(move: undo.move) { store.send(.undoRequested) }
                 .padding(.horizontal, CardMetrics.gutter)
                 .padding(.bottom, 12)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }
+
+    /// Whether the toolbar is showing the things you do *to* the shelf.
+    ///
+    /// While the user is choosing cards to weave, it is showing none of them. They are in the middle
+    /// of one sentence, and the way out of it is the way out — not four other doors standing open
+    /// beside it.
+    private var browsing: Bool { store.search == nil && store.weaving == nil }
 
     /// Offered on the feed and nowhere else. A card you save lands in the feed — that is what the
     /// backend does with a new card — so a plus button on the archive would be an invitation to make
@@ -262,7 +293,7 @@ struct FeedView: View {
     @ToolbarContentBuilder
     private var captureButton: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
-            if store.lifecycle == .active, store.search == nil {
+            if store.lifecycle == .active, browsing {
                 Button {
                     store.send(.captureOpened)
                 } label: {
@@ -274,13 +305,38 @@ struct FeedView: View {
         }
     }
 
+    /// The way into a weave — and, once you are in one, the way out.
+    ///
+    /// Offered on the feed alone, for the same reason the plus is: a weave *makes a card*, and the
+    /// card lands in the feed. Choosing cards on the archive would be an invitation to make something
+    /// the user then has to go somewhere else to read.
+    @ToolbarContentBuilder
+    private var weaveButton: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            if store.lifecycle == .active, store.search == nil {
+                if store.weaving == nil {
+                    Button {
+                        store.send(.weaveOpened)
+                    } label: {
+                        Image(systemName: "sparkles")
+                    }
+                    .accessibilityLabel("Weave cards together")
+                    .accessibilityIdentifier(AccessibilityID.weave)
+                } else {
+                    Button("Cancel") { store.send(.weaveDismissed) }
+                        .accessibilityIdentifier(AccessibilityID.weaveCancel)
+                }
+            }
+        }
+    }
+
     /// The way into the graph. Offered on a shelf and not in a search: the graph is drawn over the
     /// cards the shelf holds, and a search is not a shelf — its answers come from wherever they
     /// live, so there is no corpus there to draw.
     @ToolbarContentBuilder
     private var graphButton: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
-            if store.search == nil {
+            if browsing {
                 Button {
                     store.send(.graphOpened)
                 } label: {
@@ -297,19 +353,21 @@ struct FeedView: View {
         // `.primaryAction`, not `.topBarTrailing`: the package builds for macOS so that
         // `swift test` runs without a simulator, and the iOS-only placement would not compile.
         ToolbarItem(placement: .primaryAction) {
-            Menu {
-                ForEach(Card.Lifecycle.allCases, id: \.self) { lifecycle in
-                    Button {
-                        store.send(.lifecycleSelected(lifecycle))
-                    } label: {
-                        Label(lifecycle.title, systemImage: lifecycle.symbol)
+            if store.weaving == nil {
+                Menu {
+                    ForEach(Card.Lifecycle.allCases, id: \.self) { lifecycle in
+                        Button {
+                            store.send(.lifecycleSelected(lifecycle))
+                        } label: {
+                            Label(lifecycle.title, systemImage: lifecycle.symbol)
+                        }
+                        .accessibilityIdentifier(AccessibilityID.shelf(lifecycle))
                     }
-                    .accessibilityIdentifier(AccessibilityID.shelf(lifecycle))
+                } label: {
+                    Image(systemName: "line.3.horizontal.decrease")
                 }
-            } label: {
-                Image(systemName: "line.3.horizontal.decrease")
+                .accessibilityIdentifier(AccessibilityID.shelfMenu)
             }
-            .accessibilityIdentifier(AccessibilityID.shelfMenu)
         }
     }
 }
@@ -329,7 +387,14 @@ struct Wall: View {
     /// speculating on stops being worth having.
     let subject: String
 
-    let moves: [Card.Move]
+    /// What this card can be sent to, asked per card — because that is what it is: a fact about
+    /// where the card is, not about which wall it happens to be drawn on (D21).
+    let moves: (Card.ID) -> [Card.Move]
+
+    /// The cards the user has picked to be woven, if they are picking. `nil` is a wall you browse,
+    /// where a tap opens a card; a set is a wall you pick from, where a tap takes one.
+    var chosen: Set<Card.ID>?
+
     let columnWidth: CGFloat
     let namespace: Namespace.ID
     let open: (Card.ID) -> Void
@@ -384,7 +449,11 @@ struct Wall: View {
                         CardTile(
                             card: card,
                             width: columnWidth,
-                            moves: moves,
+                            moves: moves(card.id),
+                            // Three states, not two: not picking at all, picking and not picked,
+                            // picking and picked. A tile that is merely "unpicked" on a wall nobody
+                            // is picking from would wear an empty circle for no reason.
+                            chosen: chosen.map { $0.contains(card.id) },
                             open: { open(card.id) },
                             move: { move(card.id, $0) }
                         )
@@ -420,7 +489,10 @@ struct Wall: View {
 /// the cards the mind says are merely *about* them. Running them together into one wall would leave
 /// the user staring at a card with none of their words on it, unable to tell whether the search is
 /// clever or broken.
-private struct Heading: View {
+///
+/// The similar section in the open card has exactly that need, and says exactly that kind of thing —
+/// so it is the same heading, rather than a second one that would drift away from this one.
+struct Heading: View {
     let title: String
     let detail: String
 
@@ -446,6 +518,8 @@ private struct CardTile: View {
     let card: Card
     let width: CGFloat
     let moves: [Card.Move]
+    /// Whether it is picked — and, when `nil`, that nobody is picking.
+    var chosen: Bool?
     let open: () -> Void
     let move: (Card.Move) -> Void
 
@@ -466,16 +540,42 @@ private struct CardTile: View {
             .shadow(color: .black.opacity(hovering ? 0.16 : 0), radius: hovering ? 18 : 0, y: hovering ? 8 : 0)
             // Focus is drawn on the card's own geometry — the same rounded rectangle the card
             // actually is — rather than the system's rectangle around a shape it can't see.
+            //
+            // The picked ring is drawn on that same geometry, and in the same stroke: being chosen
+            // and being focused are both "this one", said by the card's own outline.
             .overlay {
                 RoundedRectangle(cornerRadius: CardMetrics.corner)
-                    .strokeBorder(.tint, lineWidth: focused ? 3 : 0)
+                    .strokeBorder(.tint, lineWidth: chosen == true ? 3 : (focused ? 3 : 0))
             }
+            .overlay(alignment: .topTrailing) { pick }
+            // A card not picked, on a wall being picked from, steps back — so the ones that *are*
+            // read as a set at a glance rather than as five checkmarks to be counted.
+            .opacity(chosen == false ? 0.55 : 1)
             .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.7), value: hovering)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: focused)
+            .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.8), value: chosen)
             // One element per card: a journey taps the card, not the third label inside it.
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier(AccessibilityID.card(card.id))
             .accessibilityAddTraits(.isButton)
+            // The card *is* the checkbox while the user is picking, so it says so — rather than
+            // leaving VoiceOver to find a decorative circle drawn on top of it.
+            .accessibilityAddTraits(chosen == true ? [.isSelected] : [])
+    }
+
+    /// The mark. Only on a wall being picked from — an empty circle on every card in the feed would
+    /// be an invitation to a mode nobody is in.
+    @ViewBuilder
+    private var pick: some View {
+        if let chosen {
+            Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
+                .font(.title2)
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(chosen ? AnyShapeStyle(.white) : AnyShapeStyle(.white.opacity(0.9)), AnyShapeStyle(.tint))
+                .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
+                .padding(10)
+                .transition(.scale.combined(with: .opacity))
+        }
     }
 
     private var face: some View {
@@ -730,6 +830,92 @@ private struct UndoToast: View {
         // name off it, and with it the only way anything has of pressing the button.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.undoToast)
+    }
+}
+
+/// What has been chosen, and the word that makes it one card.
+///
+/// It stands where the undo toast stands, because it is the same kind of thing: the sentence the
+/// user is in the middle of, said back to them. It never appears beside the toast — while you are
+/// choosing, no move can be made, so there is never anything to take back.
+///
+/// While the weave is out, the bar is what is busy. There is no card in the feed doing the waiting,
+/// because there is no card: a capture is a fact the user made and can be shown at once, and a weave
+/// is a question whose answer nothing on this device can guess (D22). So the app waits where the
+/// asking happened, and says so.
+private struct WeaveBar: View {
+    let weaving: FeedReducer.Weaving
+    let weave: () -> Void
+    let cancel: () -> Void
+
+    var body: some View {
+        VStack(spacing: 10) {
+            // The one moment the server said no. The cards above are still chosen and still on
+            // screen: the retry is one tap, on the very cards the user picked.
+            if let failure = weaving.failure {
+                Text(failure.message)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .multilineTextAlignment(.center)
+                    .accessibilityIdentifier(AccessibilityID.weaveFailure)
+            }
+
+            HStack(spacing: 16) {
+                Text(count)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier(AccessibilityID.weaveCount)
+
+                Spacer(minLength: 0)
+
+                if weaving.asking {
+                    // The app really is busy, and it is busy on the user's behalf — which is exactly
+                    // when a spinner is the honest thing rather than a fidget.
+                    ProgressView()
+                        .accessibilityIdentifier(AccessibilityID.weaveAsking)
+                } else {
+                    Button(weaving.failure == nil ? "Weave" : "Try again", action: weave)
+                        .font(.callout.weight(.semibold))
+                        // Fewer than two cards is not a weave, and more than twelve is more than the
+                        // contract takes. The button refuses it, so the reducer is never asked to
+                        // send a body the server would only bounce.
+                        .disabled(!weaving.isWeavable)
+                        .accessibilityIdentifier(AccessibilityID.weaveSubmit)
+                }
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18))
+        .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+        // A container, not a leaf: an identifier on the stack itself would paint over the names its
+        // children already carry, and take the Weave button's own name off it.
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(AccessibilityID.weaveBar)
+    }
+
+    /// What has been picked — and, at the cap, why the next tap will do nothing. A card that
+    /// silently declines to be chosen is a card the user taps twice and then distrusts.
+    private var count: String {
+        switch weaving.chosen.count {
+        case 0: "Choose 2 or more cards"
+        case 1: "1 card — choose at least one more"
+        case FeedReducer.Weaving.most: "\(FeedReducer.Weaving.most) cards — the most that can be woven at once"
+        case let n: "\(n) cards"
+        }
+    }
+}
+
+extension FeedReducer.Weaving.Failure {
+    /// Three failures, three sentences. The user's next move is different in each, and "something
+    /// went wrong" would tell them none of it — least of all the first, where nothing is wrong with
+    /// their cards at all and the model simply had nothing to say.
+    var message: String {
+        switch self {
+        case .unanswered: "Your mind couldn't make anything of these. Nothing was saved — try again, or choose differently."
+        case .unreachable: "Couldn't reach your mind. Nothing was saved — try again in a moment."
+        case .unexpected: "The server answered with something we didn't understand. Nothing was saved."
+        }
     }
 }
 

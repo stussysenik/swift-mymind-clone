@@ -432,6 +432,130 @@ final class StorefrontJourneys: XCTestCase {
         )
     }
 
+    /// Two cards, chosen and made into one — the whole of §7.1, walked against the real model.
+    ///
+    /// The `TestStore` proves every branch of the choosing. What only this tier can prove is the part
+    /// that leaves the device: that `POST /v1/weave` really reaches a backend that really calls a
+    /// model, that the card it invents really decodes, and that the parents it names are the very
+    /// cards the user picked. The last assertion is the one that matters — the backend, asked
+    /// independently, says the card exists and `metadata.sources` names them. A card on screen is a
+    /// claim the app is perfectly capable of making on its own.
+    func testWeavingTwoCardsIntoOne() async throws {
+        let active = try await Fixture.cards(on: "active")
+        // Cards that have something to say. A weave of two pictures is a synthesis of two captions,
+        // and the model would be working with nothing.
+        let chosen = Array(active.filter { $0.title != nil }.prefix(2))
+        try XCTSkipUnless(chosen.count == 2, "Fewer than two seeded cards have a title to weave.")
+
+        let app = XCUIApplication.launchedOnStorefront()
+        XCTAssertTrue(app.element(AccessibilityID.feedGrid).waitForExistence(timeout: 15))
+
+        app.element(AccessibilityID.weave).tap()
+        XCTAssertTrue(
+            app.element(AccessibilityID.weaveBar).waitForExistence(timeout: 5),
+            "Choosing cards to weave showed nothing to choose them with."
+        )
+
+        // The tile the user taps to pick a card is the tile they would otherwise tap to open it —
+        // which is the point of a mode, and why the card needs no second name to be chosen by.
+        for card in chosen {
+            app.element(AccessibilityID.card(card.id)).tap()
+        }
+
+        let submit = app.element(AccessibilityID.weaveSubmit)
+        XCTAssertTrue(submit.isEnabled, "Two cards are a weave, and the app will not send them.")
+        submit.tap()
+
+        // The card opens on its own — that is the spec's scenario, and it is also how a journey knows
+        // the synthesis landed rather than merely that a request went out.
+        XCTAssertTrue(
+            app.element(AccessibilityID.cardDetail).waitForExistence(timeout: 60),
+            "The weave never came back with a card. If the model refused, the bar would say so."
+        )
+        XCTAssertFalse(
+            app.element(AccessibilityID.weaveFailure).exists,
+            "The synthesis failed; nothing was made."
+        )
+
+        // And it is really in the user's mind — woven, and naming the cards it came from.
+        let woven = try await backendEventually(wove: chosen.map(\.id))
+        addTeardownBlock { try await Fixture.discard(woven) }
+    }
+
+    /// The card the backend made for the cards we just wove — found by the one thing this test and
+    /// the backend both know about it, which is *what it was made from*.
+    ///
+    /// The id is the server's to mint and the title is the model's to invent, so `metadata.sources`
+    /// is the only handle there is. That it is also the fact the graph draws a weave-edge from (D19)
+    /// is not a coincidence: it is the one connection in this system a person actually asserted.
+    private func backendEventually(wove parents: [String], deadline: Int = 30) async throws -> String {
+        for _ in 0..<deadline {
+            let cards = try await Fixture.cards(on: "active")
+            if let woven = cards.first(where: { $0.sources.sorted() == parents.sorted() }) {
+                XCTAssertTrue(
+                    woven.tags.contains("woven"),
+                    "The backend made a card from those cards but does not call it woven."
+                )
+                return woven.id
+            }
+            try await Task.sleep(for: .seconds(1))
+        }
+        struct NeverWoven: Error {}
+        XCTFail("The app opened a woven card the backend does not have.")
+        throw NeverWoven()
+    }
+
+    /// A card, opened, and the cards the user's own mind says it is about.
+    ///
+    /// The section is fed by `GET /v1/cards/:id/similar` — a vector KNN this client neither computes
+    /// nor second-guesses — so what a journey can prove is that the call really goes out, the
+    /// neighbours really render, and tapping one really lands on *that* card. Which is the whole of
+    /// §7.2, and none of it is provable without a real embedding index behind it.
+    func testSimilarCardsRenderAndNavigate() async throws {
+        let active = try await Fixture.cards(on: "active")
+        let card = try XCTUnwrap(active.first, "Nothing is seeded; run Scripts/seed-test-data.sh.")
+
+        let app = XCUIApplication.launchedOnStorefront()
+        XCTAssertTrue(app.element(AccessibilityID.feedGrid).waitForExistence(timeout: 15))
+
+        app.element(AccessibilityID.card(card.id)).tap()
+        XCTAssertTrue(app.element(AccessibilityID.cardDetail).waitForExistence(timeout: 10))
+
+        // It appears when the answer does, and not before — the card is readable in the meantime.
+        let similar = app.element(AccessibilityID.similar)
+        XCTAssertTrue(
+            similar.waitForExistence(timeout: 20),
+            "The open card never showed what it is similar to. With a seeded corpus and a live index, it has neighbours."
+        )
+
+        // A neighbour is a card, and it opens like one. Which neighbour the index names is the
+        // *backend's* claim, so the journey asks the backend rather than assuming — asserting on a
+        // particular card here would be a test of the embedding, not of this client.
+        //
+        // Looked for *within the section*, not in the app: a neighbour can perfectly well be a card
+        // that is also sitting on the feed underneath, and it wears the same name in both places
+        // because it is the same card (D20). Reaching for it app-wide would be reaching for whichever
+        // of the two the tree handed over first.
+        let neighbour = try await Fixture.neighbour(of: card.id)
+        let tile = similar.descendants(matching: .any)[AccessibilityID.card(neighbour)].firstMatch
+        XCTAssertTrue(
+            tile.waitForExistence(timeout: 10),
+            "The card the index calls this one's nearest neighbour is not in its similar section."
+        )
+
+        tile.tap()
+        XCTAssertTrue(
+            app.element(AccessibilityID.cardDetail).waitForExistence(timeout: 10),
+            "Tapping a neighbour opened nothing."
+        )
+        // And it is the neighbour that is open now — its own neighbourhood is the one being asked
+        // for, so the section is about *this* card, not the one we came from.
+        XCTAssertTrue(
+            app.element(AccessibilityID.similar).waitForExistence(timeout: 20),
+            "The neighbour opened but was never asked what it is about."
+        )
+    }
+
     /// Switching shelves goes to the backend, not to a client-side filter over cards we
     /// already had: the archived card is one the active feed never held.
     func testArchivedShelfShowsWhatTheFeedDoesNot() async throws {

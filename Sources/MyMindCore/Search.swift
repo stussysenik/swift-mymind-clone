@@ -51,15 +51,15 @@ extension FeedReducer {
         public var asked: String?
 
         /// The answer, in the backend's order, as ids: the cards the words are in, then the cards
-        /// that are merely about them. Ids rather than cards because a card the shelf already holds
-        /// is *the shelf's card* — see `found`, and D18.
+        /// that are merely about them.
+        ///
+        /// Ids rather than cards, because a card is held once and the search is not where it lives.
+        /// The cards of an answer that the shelf has not got — the archived, the trashed, the pages
+        /// the walk has not reached — go to the app's one holding place (`State.found`), which is
+        /// also where the neighbours of an open card go, and which outlives any single question
+        /// (D20).
         public var matches: [Card.ID] = []
         public var related: [Card.ID] = []
-
-        /// The cards of the answer that the shelf does not hold — the archived, the trashed, the ones
-        /// the walk has not reached yet. The shelf's card always wins the lookup, so a card that is on
-        /// both is read, written and rendered as one card.
-        public var found: IdentifiedArrayOf<Card> = []
 
         /// The question could not be asked. Cleared by the next keystroke, because typing *is* the
         /// retry — a complaint about an attempt the user has already moved past is noise.

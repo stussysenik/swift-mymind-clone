@@ -113,4 +113,27 @@ public enum AccessibilityID {
     /// an absent section claims nothing, where "nothing is similar to this" would be a claim. So a
     /// journey asserts on its *presence*, which is the only thing it ever says.
     public static let similar = "card.detail.similar"
+
+    /// The palette: the way in, the screen itself, and the way out.
+    public static let themeMenu = "feed.theme"
+    public static let themeEditor = "theme.editor"
+    public static let themeDone = "theme.done"
+
+    /// A theme, addressed by its name — which is the one thing about a theme the user chose and can
+    /// therefore assert on. The id is a `UUID` a journey has no way to know.
+    public static func theme(_ name: String) -> String { "theme.\(name)" }
+
+    /// The hex field of one colour, addressed by the role or the card kind it belongs to — which is
+    /// the same string in both cases, because a role and a kind are both just *what this colour is
+    /// for*. It is the one control in the editor a journey can both write and read back, so it is how
+    /// a journey proves an authored colour survived a relaunch rather than merely that a theme did.
+    public static func themeHex(_ key: String) -> String { "theme.hex.\(key)" }
+
+    public static let themeName = "theme.name"
+    public static let themeDuplicate = "theme.duplicate"
+    public static let themeNew = "theme.new"
+    public static let themeReset = "theme.reset"
+    /// Shown only when a pairing falls below AA. A journey can author an illegible theme and prove
+    /// the app said so — which is the whole of §9.4.
+    public static let themeContrastWarning = "theme.contrast.warning"
 }

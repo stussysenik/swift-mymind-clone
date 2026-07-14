@@ -59,13 +59,18 @@ struct CardImage: View {
 private struct Missing: View {
     let kind: Card.Kind
 
+    @Environment(\.theme) private var theme
+
     var body: some View {
         Rectangle()
-            .fill(.quaternary)
+            .fill(theme.surface)
             .overlay {
+                // The symbol of the kind, in the colour of the kind. A medium that has rotted away
+                // still leaves the app knowing what sort of thing used to be there, and that is the
+                // most a placeholder can honestly say.
                 Image(systemName: kind.symbol)
                     .font(.title2)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(theme.accent(for: kind).opacity(0.55))
             }
     }
 }
@@ -78,18 +83,26 @@ private struct Missing: View {
 struct Shimmer: View {
     let width: CGFloat
 
+    @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var sweeping = false
 
     var body: some View {
         Rectangle()
-            .fill(.quaternary)
+            .fill(theme.surface)
             .overlay {
                 // Reduce Motion means *no motion*, not slower motion. The plain fill still
                 // reserves the space and still reads as pending; it just doesn't move.
                 if !reduceMotion {
+                    // The band is drawn in the *text* colour, not in white, and that is the theme
+                    // making a decision the old hardcode could not. A white sweep is invisible on a
+                    // white surface — the same thing the additive composite taught us in D24 — and a
+                    // theme is free to author a pale surface. The one colour guaranteed to be seen
+                    // against this surface is the colour the contrast guard already measures against
+                    // it: the text. So the sweep is a low-opacity band of it, which darkens a light
+                    // theme's card and lightens a dark one's without either being a special case.
                     LinearGradient(
-                        colors: [.clear, .white.opacity(0.22), .clear],
+                        colors: [.clear, theme.textPrimary.opacity(0.14), .clear],
                         startPoint: .leading,
                         endPoint: .trailing
                     )

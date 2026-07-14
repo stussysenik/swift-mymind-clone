@@ -138,15 +138,41 @@ are implemented first; this change consumes them.
       maximum), and SwiftPM does not compile Metal — the shader lives in the app target, which does.
 
 ## 9. Theming (verify: author a theme, force-quit, relaunch — every surface holds it)
-- [ ] 9.1 `Theme` value type over semantic color roles (background, surface, accent,
+- [x] 9.1 `Theme` value type over semantic color roles (background, surface, accent,
       text primary/secondary, per-card-type accents); resolved at the root, read via
-      the SwiftUI environment — no view owns a color
-- [ ] 9.2 Theme editor: `ColorPicker` per role (with opacity) + exact hex entry;
-      create / rename / duplicate-a-preset / delete; persisted across launches
-- [ ] 9.3 Feed the craft layer from theme roles: `MeshGradient` control colors and
-      shader uniforms read the active accent — no hardcoded palette left behind
-- [ ] 9.4 Contrast guard: measure WCAG ratio on text-on-surface role pairs, warn below
-      AA (4.5:1) in the editor; one-tap reset to default theme
+      the SwiftUI environment — no view owns a color. **A theme is two palettes** (design D25):
+      the spec asks the app to honour the system's light/dark *and* let the user author the
+      colours, and one set of roles cannot do both — an authored white background is not a dark
+      mode, it is a white app on a phone that asked for black. Deriving the other side would be the
+      app inventing colours the user never picked (the D16 refusal). So both sides are authored,
+      always, and `ResolvedTheme` — one palette, flattened for the appearance on screen — is what
+      views read. A colour is stored as **four numbers, not a `Color`**: hex entry, the WCAG maths,
+      the persisted file and a shader uniform are four things you can do with four `Double`s and
+      none of them are things you can do with a `Color`.
+- [x] 9.2 Theme editor: `ColorPicker` per role (with opacity) + exact hex entry;
+      create / rename / duplicate-a-preset / delete; persisted across launches. **You edit the theme
+      you are wearing** (D26) — there is no "open in the editor" separate from "on", which is not a
+      shortcut around live preview but the requirement itself, arrived at by deleting the state that
+      would have made it a problem. The read-only rule for presets lives in the reducer
+      (`State.editable`), so "a preset is left unmodified" is a property rather than a discipline.
+      An invalid hex is rejected by `ThemeColor(hex:)` returning `nil` — a fact about the type, so a
+      string that is not a colour can never be stored as one.
+- [x] 9.3 Feed the craft layer from theme roles: `MeshGradient` control colors and
+      shader uniforms read the active accent — no hardcoded palette left behind. The mesh blooms in
+      the accent of *that kind of card* and the substrate shader takes the accent as a uniform; the
+      graph's nodes are coloured by kind, which is the first place in the app where a colour carries
+      information rather than mood. `CardSurface.accent` and `Substrate.accent` have **no default**,
+      so a call site that forgot one would not compile — "no surface stays on a stale palette" is
+      checked rather than hoped. Two colours are deliberately *not* roles: the failure red (danger is
+      not the user's to author, and the system's red already answers to Increase Contrast), and the
+      materials, which are not colours.
+- [x] 9.4 Contrast guard: measure WCAG ratio on text-on-surface role pairs, warn below
+      AA (4.5:1) in the editor; one-tap reset to default theme. It **reports rather than forbids** —
+      the user may ship an illegible theme, but never unaware, which is the only promise a contrast
+      guard can honestly make. Both appearances are measured, not just the one being authored: a
+      theme is illegible in the appearance the *reader's* phone is in. Ratios are measured on opaque
+      roles only, and that is why grounds and text cannot be made translucent — the ratio between two
+      translucent colours is not a number this app could honestly compute.
 
 ## 10. Performance gate (verify: recorded numbers in repo within budget)
 - [ ] 10.1 MetricKit subscriber (launch, hitch ratio) + documented Instruments procedure with baselines

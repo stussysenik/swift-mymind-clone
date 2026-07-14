@@ -20,6 +20,7 @@ struct CardDetail: View {
     let namespace: Namespace.ID
 
     @Environment(MediaMemory.self) private var memory
+    @Environment(\.theme) private var theme
     @Environment(\.displayScale) private var scale
 
     /// The namespace the medium grows out of — the detail's own, not the feed's. What opens is
@@ -98,7 +99,12 @@ struct CardDetail: View {
     /// the thing.
     private var provenance: some View {
         HStack(spacing: 8) {
+            // The one thing in this line that is not a caption: what kind of thing the card *is*,
+            // in the colour this theme gives that kind. It is the same colour the tile bloomed in
+            // while the backend was reading it and the same colour the card's dot wears in the
+            // graph — one fact, said the same way in all three places.
             Label(card.kind.rawValue.capitalized, systemImage: card.kind.symbol)
+                .foregroundStyle(theme.accent(for: card.kind))
 
             if card.createdAt != .distantPast {
                 Text(card.createdAt.formatted(date: .abbreviated, time: .omitted))
@@ -110,7 +116,7 @@ struct CardDetail: View {
             }
         }
         .font(.caption)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(theme.textSecondary)
         .labelStyle(.titleAndIcon)
         .accessibilityElement(children: .combine)
     }
@@ -128,7 +134,7 @@ struct CardDetail: View {
             if let content = card.content, !content.isEmpty {
                 Text(content)
                     .font(.body)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.textSecondary)
                     .textSelection(.enabled)
             }
         }
@@ -256,6 +262,8 @@ struct CardDetail: View {
 /// about and it is about that. The write goes out behind the change — the tag is on the card the
 /// instant it is typed, and the only thing that ever takes it back off is the server refusing it.
 private struct TagEditor: View {
+    @Environment(\.theme) private var theme
+
     let tags: [String]
     let refused: Bool
     /// The whole set the card should now have. A removal is a smaller set; an addition is a
@@ -278,7 +286,7 @@ private struct TagEditor: View {
                 .submitLabel(.done)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
-                .background(.quaternary, in: Capsule())
+                .background(theme.surface, in: Capsule())
                 .accessibilityIdentifier(AccessibilityID.tagField)
 
             if refused {
@@ -301,6 +309,8 @@ private struct TagEditor: View {
 }
 
 private struct Chip: View {
+    @Environment(\.theme) private var theme
+
     let tag: String
     let remove: () -> Void
 
@@ -316,10 +326,10 @@ private struct Chip: View {
             .accessibilityIdentifier(AccessibilityID.tagRemove(tag))
         }
         .font(.callout)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(theme.textSecondary)
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(.quaternary, in: Capsule())
+        .background(theme.surface, in: Capsule())
         .accessibilityIdentifier(AccessibilityID.tag(tag))
     }
 }

@@ -30,15 +30,18 @@ struct CardSurface: View {
     /// Whether something is still being done to this card.
     let working: Bool
 
-    /// The colour the bloom is made of. §9.3 hands this the active theme's accent; until there is a
-    /// theme to ask, it is the app's.
-    var accent: Color = .accentColor
+    /// The colour the bloom is made of: the accent of *this kind of card* in the active theme. It
+    /// has no default, and that is deliberate — a call site that forgot to pass one would otherwise
+    /// go on quietly painting the old hardcoded palette, and "no surface stays on a stale palette"
+    /// would be a thing we hoped rather than a thing the compiler checks.
+    let accent: Color
 
+    @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
-            Rectangle().fill(.background.secondary)
+            Rectangle().fill(theme.surface)
 
             if working {
                 // Reduce Motion means *no motion*, not slow motion: the mesh is still there, and it
@@ -115,11 +118,15 @@ struct Substrate: View {
     let elapsed: TimeInterval
     /// How hot the layout still is: 1 while it is searching, ~0 once the forces have cooled.
     let heat: Double
-    var accent: Color = .accentColor
+    /// The colour the field mixes toward — the active theme's accent. No default, for the reason
+    /// `CardSurface.accent` has none.
+    let accent: Color
+
+    @Environment(\.theme) private var theme
 
     var body: some View {
         Rectangle()
-            .fill(.background)
+            .fill(theme.background)
             .colorEffect(
                 ShaderLibrary.default.substrate(
                     .float2(size),

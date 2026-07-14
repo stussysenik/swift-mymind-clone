@@ -16,6 +16,8 @@ struct FeedView: View {
     @State private var width: CGFloat = 0
 
     @Environment(MediaMemory.self) private var memory
+    @Environment(\.theme) private var theme
+    @Environment(\.colorScheme) private var scheme
 
     private var columnWidth: CGFloat { Wall.columnWidth(in: width) }
 
@@ -28,10 +30,31 @@ struct FeedView: View {
             content
                 .navigationTitle(store.weaving == nil ? store.lifecycle.title : "Choose cards")
                 .toolbar {
+                    themeButton
                     captureButton
                     weaveButton
                     graphButton
                     shelfMenu
+                }
+                // The palette is the one thing on this screen that is not about the cards, so it is
+                // the one thing not standing among the things you do *to* them. It hides while the
+                // user is weaving for the same reason everything else does (D21): they are in the
+                // middle of one sentence.
+                .sheet(
+                    isPresented: Binding(
+                        get: { store.theming != nil },
+                        set: { presented in if !presented { store.send(.theme(.delegate(.done))) } }
+                    )
+                ) {
+                    if let theming = store.scope(state: \.theming, action: \.theme) {
+                        ThemeEditorView(store: theming)
+                            // Half-height, so the wall of cards is still on screen behind it. The
+                            // spec asks that the user see the result *while* choosing rather than
+                            // after committing — and the honest way to show that a theme reaches
+                            // every surface is to leave a surface showing.
+                            .presentationDetents([.medium, .large])
+                            .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+                    }
                 }
                 // Pushed, not covered: the card detail is presented from the stack, so a node tapped
                 // in the graph opens the very same card the very same way a tile does.
@@ -285,6 +308,34 @@ struct FeedView: View {
     /// beside it.
     private var browsing: Bool { store.search == nil && store.weaving == nil }
 
+    /// The palette. It stands on the *other* side of the bar from the shelf's own doors, because it
+    /// is not one of them: every other button here is a sentence about these cards, and this one is a
+    /// sentence about the app.
+    /// The leading edge on iOS, wherever the platform puts a secondary action elsewhere.
+    private var themePlacement: ToolbarItemPlacement {
+        #if os(iOS)
+            .topBarLeading
+        #else
+            .automatic
+        #endif
+    }
+
+    @ToolbarContentBuilder
+    private var themeButton: some ToolbarContent {
+        ToolbarItem(placement: themePlacement) {
+            if browsing {
+                Button {
+                    // The side of the theme the user is looking at is the side they meant to edit.
+                    store.send(.themeOpened(Appearance(scheme)))
+                } label: {
+                    Image(systemName: "paintpalette")
+                }
+                .accessibilityLabel("Appearance")
+                .accessibilityIdentifier(AccessibilityID.themeMenu)
+            }
+        }
+    }
+
     /// Offered on the feed and nowhere else. A card you save lands in the feed — that is what the
     /// backend does with a new card — so a plus button on the archive would be an invitation to make
     /// something the user then cannot see. The draft would have no shelf to stand on; and a search,
@@ -492,6 +543,8 @@ struct Wall: View {
 /// The similar section in the open card has exactly that need, and says exactly that kind of thing —
 /// so it is the same heading, rather than a second one that would drift away from this one.
 struct Heading: View {
+    @Environment(\.theme) private var theme
+
     let title: String
     let detail: String
 
@@ -501,7 +554,7 @@ struct Heading: View {
                 .font(.headline)
             Text(detail)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(theme.textSecondary)
         }
         .accessibilityElement(children: .combine)
     }
@@ -524,6 +577,7 @@ private struct CardTile: View {
 
     @State private var hovering = false
     @FocusState private var focused: Bool
+    @Environment(\.theme) private var theme
 
     var body: some View {
         Button(action: open) { face }
@@ -598,14 +652,17 @@ private struct CardTile: View {
                     if let content = card.content, !content.isEmpty {
                         Text(content)
                             .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(theme.textSecondary)
                             .lineLimit(Int(CardMetrics.bodyLineLimit))
                     }
 
                     if !card.tags.isEmpty {
+                        // The tags are quieter than the body, and the quiet is an *opacity* rather
+                        // than a third text colour. Emphasis is the view's to decide; the colour is
+                        // the theme's — and a `tertiary` role would be a role nobody could name.
                         Text(card.tags.map { "#\($0)" }.joined(separator: " "))
                             .font(.caption)
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(theme.textSecondary.opacity(0.75))
                             .lineLimit(1)
                     }
 
@@ -624,7 +681,16 @@ private struct CardTile: View {
             }
         }
         .frame(width: width)
-        .background { CardSurface(working: card.enrichment == .pending) }
+        .foregroundStyle(theme.textPrimary)
+        // The bloom is in the accent of *this kind of card*, so the surface of a card the backend is
+        // still reading says what the app currently believes it is reading — and goes on saying it
+        // if enrichment changes its mind.
+        .background {
+            CardSurface(
+                working: card.enrichment == .pending,
+                accent: theme.accent(for: card.kind)
+            )
+        }
         .clipShape(RoundedRectangle(cornerRadius: CardMetrics.corner))
         .contentShape(RoundedRectangle(cornerRadius: CardMetrics.corner))
     }
@@ -665,6 +731,8 @@ private struct DraftTile: View {
     let draft: Draft
     let width: CGFloat
 
+    @Environment(\.theme) private var theme
+
     var body: some View {
         VStack(alignment: .leading, spacing: CardMetrics.spacing) {
             Text(draft.capture.text)
@@ -676,7 +744,12 @@ private struct DraftTile: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(CardMetrics.padding)
         .frame(width: width)
-        .background { CardSurface(working: true) }
+        .foregroundStyle(theme.textPrimary)
+        // A draft has a kind too — a link or a note, which is all a client can honestly tell apart
+        // (D16) — so it blooms in that, and the card it becomes carries the same colour forward.
+        .background {
+            CardSurface(working: true, accent: theme.accent(for: draft.capture.kind))
+        }
         .clipShape(RoundedRectangle(cornerRadius: CardMetrics.corner))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(AccessibilityID.draft)
@@ -696,12 +769,13 @@ private struct News: View {
     let waiting: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.theme) private var theme
     @State private var pulsing = false
 
     var body: some View {
         Label(text, systemImage: symbol)
             .font(.caption)
-            .foregroundStyle(.tertiary)
+            .foregroundStyle(theme.textSecondary.opacity(0.75))
             .lineLimit(1)
             .opacity(pulsing ? 0.45 : 1)
             .animation(
@@ -846,10 +920,18 @@ private struct WeaveBar: View {
     let weave: () -> Void
     let cancel: () -> Void
 
+    @Environment(\.theme) private var theme
+
     var body: some View {
         VStack(spacing: 10) {
             // The one moment the server said no. The cards above are still chosen and still on
             // screen: the retry is one tap, on the very cards the user picked.
+            //
+            // Red, and *not* a theme role — the only colour in the app that isn't. Danger is not a
+            // matter of taste, so it is not the user's to author: a theme whose accent is red would
+            // otherwise make every failure invisible by making everything look like one. The roles
+            // the spec names are the palette; the system's red is a signal, and it already answers
+            // to Increase Contrast and to the colour-blind filters, which a role of ours would not.
             if let failure = weaving.failure {
                 Text(failure.message)
                     .font(.caption)
@@ -861,7 +943,7 @@ private struct WeaveBar: View {
             HStack(spacing: 16) {
                 Text(count)
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.textSecondary)
                     .accessibilityIdentifier(AccessibilityID.weaveCount)
 
                 Spacer(minLength: 0)
@@ -944,10 +1026,12 @@ private struct Message: View {
     let title: String
     let detail: String
 
+    @Environment(\.theme) private var theme
+
     var body: some View {
         VStack(spacing: 8) {
             Text(title).font(.title3.weight(.semibold))
-            Text(detail).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            Text(detail).font(.callout).foregroundStyle(theme.textSecondary).multilineTextAlignment(.center)
         }
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -957,12 +1041,14 @@ private struct Message: View {
 private struct Banner: View {
     let text: String
 
+    @Environment(\.theme) private var theme
+
     var body: some View {
         Text(text)
             .font(.footnote)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(10)
-            .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+            .background(theme.surface, in: RoundedRectangle(cornerRadius: 10))
     }
 }
 

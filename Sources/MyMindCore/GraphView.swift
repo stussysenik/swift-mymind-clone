@@ -19,6 +19,7 @@ struct GraphView: View {
     let graph: Graph
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.theme) private var theme
 
     @State private var simulation: GraphState
     /// Time the simulation is owed but has not yet been paid in whole steps (`GraphSimulation`).
@@ -52,6 +53,12 @@ struct GraphView: View {
     private let degrees: [Card.ID: Int]
     private let names: [Card.ID: String]
     private let kinds: [Graph.Edge.Kind]
+    /// What kind of card each node *is* — the one thing on a node that a colour can honestly carry.
+    ///
+    /// Looked up here rather than resolved to a colour here: the kind cannot change while the picture
+    /// is open, but the theme can, and a palette baked into this dictionary would leave the graph the
+    /// last screen in the app still wearing the old one.
+    private let species: [Card.ID: Card.Kind]
 
     init(store: StoreOf<FeedReducer>, graph: Graph) {
         self.store = store
@@ -66,6 +73,9 @@ struct GraphView: View {
         }
         names = graph.nodes.reduce(into: [:]) { names, card in
             names[card.id] = card.name
+        }
+        species = graph.nodes.reduce(into: [:]) { species, card in
+            species[card.id] = card.kind
         }
 
         // Built *from* the simulation's links rather than from the graph's edges, so the two are
@@ -101,7 +111,12 @@ struct GraphView: View {
                 // what reheats the simulation. Same tick, same pause: when the layout settles this
                 // timeline stops, and the shader stops with it.
                 .background {
-                    Substrate(size: size, elapsed: timeline.date.phase, heat: simulation.alpha)
+                    Substrate(
+                        size: size,
+                        elapsed: timeline.date.phase,
+                        heat: simulation.alpha,
+                        accent: theme.accent
+                    )
                 }
                 // The simulation is advanced *here* rather than inside the draw: a canvas that
                 // mutated state while it was being rendered would be a canvas rendering something
@@ -127,7 +142,7 @@ struct GraphView: View {
                 }
             }
         }
-        .background(.background)
+        .background(theme.background)
         .overlay(alignment: .top) { news }
         .navigationTitle("Connections")
         // The package builds for macOS so that `swift test` runs without a simulator, and the
@@ -172,8 +187,12 @@ struct GraphView: View {
             // rather than being drawn as though it were the same claim.
             context.stroke(
                 line,
-                with: .color(kind.tint.opacity(min(0.25 + link.weight * 0.3, 0.9))),
-                style: StrokeStyle(lineWidth: min(0.6 + link.weight * 0.7, 3) * zoom, lineCap: .round)
+                with: .color(kind.tint(theme).opacity(min(0.25 + link.weight * 0.3, 0.9))),
+                style: StrokeStyle(
+                    lineWidth: min(0.6 + link.weight * 0.7, 3) * zoom,
+                    lineCap: .round,
+                    dash: kind.dash
+                )
             )
         }
 
@@ -187,13 +206,21 @@ struct GraphView: View {
                 height: radius * 2
             )
 
-            // A node the finger is on is lit, so the thing you are dragging is the thing you can
-            // see you are dragging.
+            // A node is coloured by what kind of card it is — the first place in this app where a
+            // colour carries information rather than mood. A wall of tiles already says what each
+            // card is (it has the thing itself on it); a dot does not, and until now every dot was
+            // the same dot. A kind the theme gives no colour of its own wears the accent, which is
+            // the palette's own fallback rule and not a special case here.
+            //
+            // Being *held* is therefore said by the ring rather than by the fill: the fill is
+            // already spoken for, and a hold that recoloured the node would trade a fact about the
+            // card for a fact about the finger.
             let held = simulation.held == index
-            context.fill(Circle().path(in: box), with: .color(held ? .accentColor : .primary))
+            let tint = species[node.id].map { theme.accent(for: $0) } ?? theme.accent
+            context.fill(Circle().path(in: box), with: .color(tint))
             context.stroke(
                 Circle().path(in: box.insetBy(dx: -2, dy: -2)),
-                with: .color(.accentColor.opacity(held ? 0.9 : 0)),
+                with: .color(theme.textPrimary.opacity(held ? 0.9 : 0)),
                 lineWidth: 2
             )
 
@@ -204,7 +231,7 @@ struct GraphView: View {
             context.draw(
                 Text(name.prefix(24))
                     .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.secondary),
+                    .foregroundStyle(theme.textSecondary),
                 at: CGPoint(x: point.x, y: point.y + radius + 9),
                 anchor: .top
             )
@@ -228,7 +255,7 @@ struct GraphView: View {
             // do have.
             Text("Nothing connects these yet")
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(theme.textSecondary)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
                 .background(.thinMaterial, in: Capsule())
@@ -416,11 +443,25 @@ extension Graph.Edge.Kind {
     /// Each kind is a different *claim*, so each is drawn differently. A weave is the user's own
     /// word and is drawn like it; a shared tag is an observation; the server's semantic edge — when
     /// it ever ships one — is a third thing again, and must not arrive disguised as either.
-    var tint: Color {
+    ///
+    /// The three are told apart by **colour and line**, not by colour alone, and that is what §9 cost
+    /// this function. There used to be a `.purple` here, which is a colour no theme role can name —
+    /// and a "semantic edge" role would be exactly the per-view one-off the theming spec forbids. So
+    /// the palette says *who is claiming it* (the user's accent, or the quiet of an observation) and
+    /// the line says *how sure they are*: solid is asserted, dashed is inferred. A server that starts
+    /// shipping semantic edges gets a drawing that is honest about what they are.
+    func tint(_ theme: ResolvedTheme) -> Color {
         switch self {
-        case .manual: .accentColor
-        case .tag: .secondary
-        case .semantic: .purple
+        case .manual: theme.accent
+        case .tag: theme.textSecondary
+        case .semantic: theme.accent
+        }
+    }
+
+    var dash: [CGFloat] {
+        switch self {
+        case .manual, .tag: []
+        case .semantic: [4, 3]
         }
     }
 }

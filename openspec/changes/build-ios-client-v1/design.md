@@ -333,6 +333,44 @@ at 1k, ~8 ms at 2k, ~17 ms at 3k — *over* budget on the corpus the performance
 The measurement has come back and it says a quadtree is owed at around two thousand cards
 (task 6.3). It is not owed today.
 
+## D20. A card is held once: the shelf, and the pen
+
+Written down late — §5 and §7 were built on it and cited it, and it belonged here from the first
+of them.
+
+A search reaches the whole mind (D18) and so does a neighbourhood: both hand back cards the shelf
+is not holding — archived ones, trashed ones, cards on pages the walk has not reached yet. Those
+cards have to live somewhere. The obvious somewhere is *in the question* — the search owns its
+results, the open card owns its neighbours — and it is wrong, for a reason that only shows up one
+step later: the neighbours of an open card are themselves openable, and *their* neighbours after
+that. A pen belonging to the question would evict the card the user was standing on the moment they
+stepped to the next one.
+
+So there is **one** pen (`State.found`), it outlives any single question, and a card enters it once
+and is never overwritten. Lookup is the shelf first, then the pen (`State.card(_:)`), and the
+shelf's copy always wins — so a card that turns up in both is still *one* card: read once, written
+once, rendered once. That is what makes a tag typed on a card the search found, and the same card
+sitting on the feed underneath, the same tag on the same card rather than two views drifting apart.
+
+## D21. A move is a fact about where the card is, not about the wall it is drawn on
+
+Which shelf a card can be sent to is a question about *that card* — is it on the feed, is it
+archived, is it in the trash. It is not a question about the screen it happens to be drawn on. So
+`moves(for:)` is asked per card, and every wall in the app asks it: the feed, the search results,
+the neighbours under an open card.
+
+The whole of the app's move logic then falls out of that one sentence rather than being decided
+screen by screen. A card the shelf is not holding (D20) is on no shelf this client can name, so it
+is offered no moves and its open card grows no menu — not as a special case for search, but because
+`moves(for:)` truthfully answers "nowhere to send it *from*". Its tags stay editable, because a tag
+is a fact about the card and a move is a sentence about a shelf.
+
+And it is what makes the bottom of the feed unambiguous. The undo toast is an offer about a move;
+the weave bar exists only while the user is choosing — and choosing is a **mode** in which no move
+can be made. So the two can never want the same place at the same time. That is not a layout rule
+enforced by a z-order; it is a thing that cannot happen, which is why nothing in the code checks
+for it.
+
 ## D22. Motion is a vocabulary, not eight numbers
 
 Before the craft pass there were eight springs across five files — `response: 0.35`, `0.3`,
@@ -398,3 +436,55 @@ dark one — the same gesture in both. The second: SwiftPM does not compile Meta
 the bundle contained the source file). So the shader lives in the **app target**, which does compile
 it, and `ShaderLibrary.default` finds it there. The view stays in the package; the shader is a
 resource of the thing that actually has a Metal pipeline.
+
+## D25. A theme is two palettes, because a colour is not one colour
+
+The spec asks for two things that look independent and are not: the app respects the system's
+light/dark appearance, *and* the user authors the colours. One set of role colours cannot do both.
+An authored `background: #FFFFFF` is not a dark mode — it is a white app on a phone that asked for
+black, and the user who asked for black asked the operating system, not us.
+
+The tempting escape is to hold one palette and **derive** the other: rotate the lightness, invert,
+mix toward the opposite end. That is the app inventing colours the user never picked, and it is the
+same refusal as D16 — prepending `https://` would be the app quietly saving something the user did
+not type, and darkening `#9A6234` to something it likes better is the app quietly authoring
+something the user did not choose. A theme's colours are exactly the numbers the user picked.
+
+So **both sides are authored, always.** A `Theme` holds a `light` and a `dark` `Palette`; presets
+ship both, a fork copies both, and "new" is a fork of the default rather than a blank page — because
+a colour the user has not picked yet still has to *be* something on screen, and the honest something
+is the one the app shipped. Nothing is ever derived, so nothing is ever guessed. The editor authors
+one side at a time and seeds itself with the side the user is looking at, and the contrast guard
+reports on **both** — a theme is illegible in the appearance the *reader's* phone is in, not the
+one its author happened to be in.
+
+The consequence that pays for it: `ResolvedTheme` — one palette, flattened for the appearance
+actually on screen — is what every view reads. No view knows there are two.
+
+## D26. The theme is the root's, not the session's; and you edit the one you are wearing
+
+Two placements, one decision each.
+
+**The theme lives at the root**, beside `MediaMemory` and for the same reason: two copies of it
+would disagree about what colour the app is. It sits *outside* `session` deliberately — a theme is
+the user's, not the session's. Signing out empties the app of cards; it does not repaint it. It is
+resolved into the environment exactly once, in `AppView`, and that single line is the whole of "no
+view owns a colour": everything downstream can only *ask*. Persistence is `.documentsDirectory`, not
+Caches, because an evening spent on a palette is not regenerable and the OS may reclaim a cache
+whenever it likes. The presets are **not** in the file — they live in code, so a preset can be fixed
+or added by a later version of the app and reach everyone, and a corrupt file costs the user nothing
+they made.
+
+**The editor edits the theme you are wearing.** There is no "theme open in the editor" separate from
+"theme that is on": selecting a theme puts it on, and the colours you drag are the app's colours
+while you drag them. This is not a shortcut around the live-preview requirement — it *is* the
+requirement, arrived at by deleting the state that would have made it a problem. A detached editor
+has to answer "what is the app showing while I edit a theme it is not wearing?", and every answer to
+that is either a lie or a second renderer. The sheet is half-height for the same reason: the wall of
+cards stays on screen behind it, so "the user sees the result while choosing" is something they can
+watch rather than something we assert.
+
+What lives in the feed's state is therefore only the fact that the editor is *open* — which is a
+fact about that screen. The theme itself is shared, and the read-only rule for presets lives in the
+one place that can enforce it (`State.editable`, `nil` when a preset is on), so "a preset is left
+unmodified" is a property of the reducer rather than a discipline every view has to keep.

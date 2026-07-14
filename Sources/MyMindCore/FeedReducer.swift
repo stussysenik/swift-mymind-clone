@@ -197,6 +197,12 @@ public struct FeedReducer {
             similar = nil
         }
 
+        /// The palette, open for authoring. `nil` is the editor closed.
+        ///
+        /// The *theme* does not live here — it lives at the root, shared (D26). What lives here is
+        /// only the fact that the user is looking at it, which is a fact about this screen.
+        public var theming: ThemeReducer.State?
+
         public init(
             lifecycle: Card.Lifecycle = .active,
             cards: IdentifiedArrayOf<Card> = [],
@@ -279,6 +285,9 @@ public struct FeedReducer {
         case captureSubmitted
         /// What became of the save.
         case captureSettled(Draft.ID, Creation)
+        /// The palette, opened on the appearance the user is actually looking at (D25).
+        case themeOpened(Appearance)
+        case theme(ThemeReducer.Action)
         /// The graph, opened and closed.
         case graphOpened
         case graphDismissed
@@ -441,6 +450,17 @@ public struct FeedReducer {
                 // A neighbour the backend is still reading is a card we are still waiting on, wherever
                 // we came across it (§4.2).
                 return .merge(cards.map(watch))
+
+            case let .themeOpened(appearance):
+                state.theming = ThemeReducer.State(appearance: appearance)
+                return .none
+
+            case .theme(.delegate(.done)):
+                state.theming = nil
+                return .none
+
+            case .theme:
+                return .none
 
             case .graphOpened:
                 // Drawn from the cards on the shelf, because the cards are where the connections
@@ -919,6 +939,9 @@ public struct FeedReducer {
                 state.tagFailure = id
                 return .none
             }
+        }
+        .ifLet(\.theming, action: \.theme) {
+            ThemeReducer()
         }
     }
 

@@ -1,5 +1,6 @@
 #if DEBUG
     import MyMindAPI
+    import MyMindCore
     import SwiftUI
 
     /// The UI-test seam: it bypasses the sign-in *screen*, never the backend's auth.
@@ -26,6 +27,24 @@
             guard let email = environment[emailKey], let password = environment[passwordKey]
             else { return nil }
             return Credentials(email: email, password: password)
+        }
+
+        static let resetThemesKey = "MYMIND_TEST_RESET_THEMES"
+
+        /// Forgets every theme the user authored, before the app has read them.
+        ///
+        /// A theme is the one thing this app persists that a journey *writes* — so without this,
+        /// every run would leave another authored theme behind in the simulator's container and the
+        /// fixture would drift a palette at a time (the reason `Fixture.discard` exists for the
+        /// capture journey). Clearing it is also what lets the theming journey assert against a
+        /// palette it knows the name of.
+        ///
+        /// It must happen before `AppReducer.State()` — `@Shared(.themeBook)` reads the file the
+        /// moment the state is constructed — which is why `MyMindApp` calls it while *making* the
+        /// store rather than in an initialiser that would already be too late.
+        static func resetThemesIfRequested() {
+            guard ProcessInfo.processInfo.environment[resetThemesKey] != nil else { return }
+            try? FileManager.default.removeItem(at: ThemeStore.url)
         }
 
         /// A seam that fails quietly is worse than no seam: the journey would land on the

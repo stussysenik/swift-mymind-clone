@@ -4,6 +4,8 @@ import SwiftUI
 public struct AuthView: View {
     @Bindable var store: StoreOf<AuthReducer>
 
+    @Environment(\.theme) private var theme
+
     public init(store: StoreOf<AuthReducer>) {
         self.store = store
     }
@@ -15,7 +17,7 @@ public struct AuthView: View {
                     .font(.largeTitle.weight(.semibold))
                 Text("Everything you save, in one place.")
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.textSecondary)
             }
 
             // The package also builds for macOS so the reducers can be tested without a

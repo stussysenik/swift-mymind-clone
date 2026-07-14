@@ -583,4 +583,71 @@ final class StorefrontJourneys: XCTestCase {
             "The archived shelf did not render the card the backend says is archived."
         )
     }
+
+    /// A theme the user authored is still the app's theme after a force-quit.
+    ///
+    /// The only journey in the suite that has nothing to do with the backend, and the only one that
+    /// writes something the app *keeps* — so it is the only one that starts by forgetting what
+    /// previous runs wrote (`forgettingThemes`). It relaunches without that key, because a relaunch
+    /// that cleared the file first would be a relaunch that proved nothing.
+    ///
+    /// What is asserted is the **colour**, not merely that a theme by that name came back. A
+    /// `ThemeBook` that persisted its names and lost its palettes would satisfy the weaker test and
+    /// fail the user — so the journey reads the hex back out of the field it typed it into, which is
+    /// the one control in the editor that says what a colour actually *is*.
+    func testAnAuthoredThemeSurvivesAForceQuit() throws {
+        // Not a colour any preset holds, so it cannot pass by looking like something we shipped.
+        let authored = "2E7D32"
+
+        let app = XCUIApplication.launchedOnStorefront(forgettingThemes: true)
+        XCTAssertTrue(app.element(AccessibilityID.feedGrid).waitForExistence(timeout: 15))
+
+        app.element(AccessibilityID.themeMenu).tap()
+        XCTAssertTrue(
+            app.element(AccessibilityID.themeEditor).waitForExistence(timeout: 10),
+            "The palette never opened."
+        )
+
+        // A preset is read-only, so authoring begins by forking it — and the fork is worn the moment
+        // it exists, which is what makes the next line edit the theme the app is actually wearing.
+        app.element(AccessibilityID.themeDuplicate).tap()
+
+        let background = app.element(AccessibilityID.themeHex(Role.background.rawValue))
+        XCTAssertTrue(background.waitForExistence(timeout: 5))
+        background.tap()
+        // Whatever the fork's background was, typed over rather than appended to.
+        background.press(forDuration: 1.1)
+        app.menuItems["Select All"].firstMatch.tap()
+        background.typeText("\(authored)\n")
+
+        let name = app.element(AccessibilityID.themeName)
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        let authoredName = try XCTUnwrap(name.value as? String, "The authored theme has no name.")
+
+        app.element(AccessibilityID.themeDone).tap()
+
+        // The force-quit.
+        app.terminate()
+        let relaunched = XCUIApplication.launchedOnStorefront()
+        XCTAssertTrue(relaunched.element(AccessibilityID.feedGrid).waitForExistence(timeout: 15))
+
+        relaunched.element(AccessibilityID.themeMenu).tap()
+        XCTAssertTrue(
+            relaunched.element(AccessibilityID.themeEditor).waitForExistence(timeout: 10),
+            "The palette never opened after the relaunch."
+        )
+
+        XCTAssertTrue(
+            relaunched.element(AccessibilityID.theme(authoredName)).exists,
+            "The theme the user authored is gone; only the shipped presets came back."
+        )
+
+        let restored = relaunched.element(AccessibilityID.themeHex(Role.background.rawValue))
+        XCTAssertTrue(restored.waitForExistence(timeout: 5))
+        XCTAssertEqual(
+            restored.value as? String,
+            authored,
+            "The theme survived the relaunch but its colours did not — the app came back wearing a palette the user did not author."
+        )
+    }
 }

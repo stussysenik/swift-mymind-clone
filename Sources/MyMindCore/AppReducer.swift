@@ -23,6 +23,14 @@ public struct AppReducer {
     public struct State: Equatable {
         public var session: Session
 
+        /// What the app looks like. It lives at the root because the theme outlives every screen
+        /// that reads it and because two copies of it would disagree about what colour the app is —
+        /// the same reason `MediaMemory` is owned here.
+        ///
+        /// It sits *outside* `session` deliberately: a theme is the user's, not the session's. Signing
+        /// out empties the app of cards; it does not repaint it.
+        @Shared(.themeBook) public var themes: ThemeBook
+
         /// TCA scopes a child through a key path, and a *case* of an enum nested in a
         /// struct is not one. This is that adapter and nothing else — `session` stays
         /// the single source of truth, and there is still no form when signed in.

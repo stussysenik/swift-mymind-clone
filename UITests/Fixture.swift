@@ -146,10 +146,17 @@ extension XCUIApplication {
     /// Every journey starts here: signed in, on the storefront, having never rendered
     /// the sign-in screen — because sign-in is proven exhaustively at the package tier,
     /// not re-walked before each journey.
-    static func launchedOnStorefront() -> XCUIApplication {
+    ///
+    /// `forgettingThemes` clears the palettes the user authored before the app reads them. It is
+    /// off by default and belongs to exactly one journey — the theming one, which is the only
+    /// journey that *writes* something the app keeps. It asks for it on the first launch and
+    /// pointedly does not on the second: a relaunch that wiped the file would be a relaunch that
+    /// proved nothing.
+    static func launchedOnStorefront(forgettingThemes: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["MYMIND_TEST_EMAIL"] = Fixture.email
         app.launchEnvironment["MYMIND_TEST_PASSWORD"] = Fixture.password
+        if forgettingThemes { app.launchEnvironment["MYMIND_TEST_RESET_THEMES"] = "1" }
         app.launch()
         return app
     }

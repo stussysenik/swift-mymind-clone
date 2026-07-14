@@ -288,9 +288,19 @@ final class StorefrontJourneys: XCTestCase {
         // A word out of a card's own title — the one thing the seed and the backend's index are
         // guaranteed to agree on. The *last* word, because every fixture title begins with the same
         // one, and a query that matched the whole corpus would prove nothing about which card it found.
+        //
+        // A *seeded* card, and that is the whole point of `sources.isEmpty`. The weave journey leaves
+        // a synthesis card behind, and it is the newest card in the corpus — so reaching for whatever
+        // is first here meant, whenever weave ran before search, searching for a word out of a card
+        // that was minted seconds ago and is not in the backend's index yet. The answer comes back
+        // empty, the app correctly paints "nothing matched" (§5.2), and the journey fails having
+        // proved nothing about search. The seeded cards have been indexed since the seed ran, which
+        // is the property this test actually needs and was only accidentally getting.
         let active = try await Fixture.cards(on: "active")
         let titled = try XCTUnwrap(
-            active.first { ($0.title?.split(separator: " ").last?.count ?? 0) >= 5 },
+            active.first {
+                $0.sources.isEmpty && ($0.title?.split(separator: " ").last?.count ?? 0) >= 5
+            },
             "No seeded card's title ends in a word distinctive enough to search for."
         )
         let word = try XCTUnwrap(titled.title?.split(separator: " ").last).lowercased()

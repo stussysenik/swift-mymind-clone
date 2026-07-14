@@ -65,7 +65,7 @@ public struct AuthView: View {
             .disabled(store.isInFlight)
         }
         .padding(28)
-        .animation(.snappy, value: store.status)
+        .motion(Motion.reveal, value: store.status)
     }
 }
 

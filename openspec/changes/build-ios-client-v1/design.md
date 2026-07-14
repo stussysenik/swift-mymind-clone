@@ -332,3 +332,69 @@ Release: **0.49 ms** for 500 nodes against a 16 ms frame. The cost is quadratic,
 at 1k, ~8 ms at 2k, ~17 ms at 3k — *over* budget on the corpus the performance spec names.
 The measurement has come back and it says a quadtree is owed at around two thousand cards
 (task 6.3). It is not owed today.
+
+## D22. Motion is a vocabulary, not eight numbers
+
+Before the craft pass there were eight springs across five files — `response: 0.35`, `0.3`,
+`0.28`, `0.25`, `0.4`, `0.5` — each tuned where it stood, on a different day, by nobody in
+particular. Which meant a press on a card and a press on a node moved differently for no reason
+anyone had *decided*. And every one of them repeated `reduceMotion ? nil : …`, so the accessibility
+promise was re-made at each call site and could be forgotten at exactly one.
+
+`Motion` is five named animations — `press`, `reveal`, `settle`, `survey`, `fade` — written in the
+duration/bounce API the spec names, because those are the two questions a designer actually asks:
+how long, and how much does it overshoot. A call site now says *what kind of motion this is*
+instead of guessing at constants. Reduce Motion is honoured once, inside a `.motion(_:value:)`
+modifier, so it cannot be forgotten in the sixth place.
+
+The springs are the point, not the styling: a spring is redirectable mid-flight — retarget it and
+SwiftUI carries the current velocity into the new animation, which is what makes a card grabbed
+while it is still settling continue from where it *is*. A timing curve cannot do that, which is why
+even the cross-fade is a spring with zero bounce rather than an `easeOut`.
+
+**Velocity is the half a spring cannot infer.** A gesture knows how fast the thing was moving when
+the finger lifted, and that number dies on the floor unless it is handed on — so a fast flick and a
+slow drag released in the same place settle identically, the medium stopping dead the instant the
+finger leaves. That is the "animation, not physics" tell. `Motion.handoff` converts a gesture's
+velocity into the unit a spring speaks (fractions of the remaining journey per second, signed toward
+the target) and `interpolatingSpring` takes it. It is the one piece of §8 that is a fact rather than
+a taste, so it is the one piece with tests.
+
+## D23. The mesh says a card is being read, and stops when the reading stops
+
+A pending card's surface is an animated `MeshGradient` blooming in the accent; it cross-fades to the
+flat card the moment enrichment lands. The stopping is what makes the motion mean anything — a
+shimmer that never ends is a decoration, and a shimmer that ends is a status. A draft wears the same
+surface for the same reason: something is being done to it.
+
+It is on the **card surface** and not on the media placeholder, which is a frame-budget decision as
+much as a design one. A wall of loading images is dozens of cells at once, and a shader apiece there
+is a bill paid on every scroll for something no one can see over the cheap sweep already in
+`Shimmer`. Cards being enriched are the handful the user just saved. The `performance` spec asks for
+a gradient shimmer on first sight of media; `visual-craft` asks for a mesh on pending enrichment.
+They are two different claims about two different waits, and they get two different surfaces.
+
+## D24. The hero shader is the simulation's own temperature
+
+The graph is drawn on a `colorEffect` substrate whose agitation is `alpha` — the annealing
+temperature from D19 that decides how much of the forces still apply. The ground moves while the
+layout is searching for its shape, stills when the forces cool, and stirs again under a node the
+user picks up, because a held node is precisely what reheats the simulation. The picture and the
+physics are one fact told twice, which is the difference between a background that means something
+and a background that is merely animated.
+
+It costs nothing when nothing is happening: it is driven by the graph's existing `TimelineView`,
+which already pauses when the layout settles, so a mind at rest renders no frames.
+
+A `colorEffect` and not a `layerEffect` — the cheapest of the three kinds, and it is the one this
+needs, because the field is a function of position and time and never samples a neighbouring pixel.
+Escalating past what an effect requires is how a polish layer becomes a performance problem.
+
+**Two things the screen said and no test could.** The first version composited *additively*, which
+is mathematically a lighten and visually nothing at all in light mode: white is already the most a
+channel can be. It is a `mix` toward the accent instead, which tints a light surface and brightens a
+dark one — the same gesture in both. The second: SwiftPM does not compile Metal. It copies the
+`.metal` into the resource bundle and there is no `default.metallib` at the other end (verified —
+the bundle contained the source file). So the shader lives in the **app target**, which does compile
+it, and `ShaderLibrary.default` finds it there. The view stays in the package; the shader is a
+resource of the thing that actually has a Metal pipeline.

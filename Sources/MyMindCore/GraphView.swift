@@ -94,6 +94,15 @@ struct GraphView: View {
                 Canvas(opaque: false) { context, size in
                     draw(in: &context, size: size)
                 }
+                // The ground under the graph, and it is the graph's own physics: the substrate's
+                // agitation is `alpha`, the annealing temperature that decides how much of the
+                // forces still apply. The mind moves while it is finding its shape and stills when
+                // it is found — and stirs again under a node you pick up, because a held node is
+                // what reheats the simulation. Same tick, same pause: when the layout settles this
+                // timeline stops, and the shader stops with it.
+                .background {
+                    Substrate(size: size, elapsed: timeline.date.phase, heat: simulation.alpha)
+                }
                 // The simulation is advanced *here* rather than inside the draw: a canvas that
                 // mutated state while it was being rendered would be a canvas rendering something
                 // other than what it was handed.
@@ -113,7 +122,7 @@ struct GraphView: View {
             // (reduce-motion, below) never ticks at all, and would otherwise never be framed.
             .onChange(of: simulation.isSettled, initial: true) { _, atRest in
                 guard atRest, !framed else { return }
-                withAnimation(reduceMotion ? nil : .spring(response: 0.5, dampingFraction: 0.9)) {
+                withAnimation(reduceMotion ? nil : Motion.survey) {
                     frame(in: size)
                 }
             }

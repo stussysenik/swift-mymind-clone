@@ -131,8 +131,15 @@ struct MediaViewer: View {
                 // Below 1 the medium is smaller than its own frame, which is not a thing anyone
                 // means to do — it springs back. Above the ceiling it stops, so a wild pinch
                 // cannot lose the medium off the edge of the world.
-                settledZoom = min(max(settledZoom * value.magnification, 1), Self.maximumZoom)
-                withAnimation(settle(.spring(response: 0.35, dampingFraction: 0.8))) {
+                let resting = settledZoom, released = zoom
+                settledZoom = min(max(resting * value.magnification, 1), Self.maximumZoom)
+
+                // The pinch was still opening when the fingers left it. `magnification` is a ratio,
+                // so its velocity is a ratio per second — the *zoom's* velocity is that scaled by
+                // what the medium was resting at when the pinch began.
+                let velocity = resting * value.velocity
+
+                withAnimation(settle(Motion.handoff(velocity: velocity, from: released, to: settledZoom))) {
                     zoom = settledZoom
                     if !zoomedIn { pan = .zero; settledPan = .zero }
                 }
@@ -172,14 +179,19 @@ struct MediaViewer: View {
                 if thrown {
                     dismiss()
                 } else {
-                    withAnimation(settle(.spring(response: 0.4, dampingFraction: 0.75))) { toss = .zero }
+                    // Not thrown hard enough — so it comes home, still carrying the speed it was
+                    // let go at. A medium released mid-fall keeps falling for a moment before the
+                    // spring wins, which is what a hand expects of anything it lets go of.
+                    let home = Motion.handoff(velocity: velocity, from: toss.height, to: 0)
+                    withAnimation(settle(home)) { toss = .zero }
                 }
             }
     }
 
     private var doubleTap: some Gesture {
         TapGesture(count: 2).onEnded {
-            withAnimation(settle(.spring(response: 0.4, dampingFraction: 0.8))) {
+            // No finger was driving this one — a tap has no velocity to hand on.
+            withAnimation(settle(Motion.settle)) {
                 if zoomedIn {
                     settledZoom = 1
                     pan = .zero

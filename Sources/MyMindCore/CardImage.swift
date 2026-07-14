@@ -49,7 +49,7 @@ struct CardImage: View {
         }
         // Fade rather than snap: the blur *becomes* the photograph, and a hard cut there reads
         // as a flicker on a wall where a dozen of these resolve at once.
-        .animation(.easeOut(duration: 0.25), value: brief)
+        .motion(Motion.fade, value: brief)
         .frame(width: width, height: width * memory.aspect(of: card))
         .clipped()
     }

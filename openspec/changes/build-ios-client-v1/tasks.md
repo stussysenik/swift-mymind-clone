@@ -119,8 +119,23 @@ are implemented first; this change consumes them.
       than asserting a particular card, which would test the embedding instead of this client.
 
 ## 8. Craft pass (verify: design review against 60fps.design mymind captures)
-- [ ] 8.1 Interruptible spring audit: every transition redirectable mid-flight, gesture velocity fed in
-- [ ] 8.2 Mesh-gradient enrichment shimmer + one hero `colorEffect`/`layerEffect` surface
+- [x] 8.1 Interruptible spring audit: every transition redirectable mid-flight, gesture velocity fed in.
+      Motion is now a **vocabulary** — five named animations in the duration/bounce API — rather than
+      eight springs tuned at eight call sites on eight different days (design D22). Springs throughout,
+      because a spring is the only thing that can be redirected mid-flight carrying its velocity; even
+      the cross-fade is a spring with no bounce rather than an `easeOut`. Reduce Motion is honoured once,
+      in the modifier, instead of re-promised at every call site. The gesture's own velocity is handed to
+      the spring that takes over (`Motion.handoff`) — without it a fast flick and a slow drag released in
+      the same place settle identically, which is the "animation, not physics" tell.
+- [x] 8.2 Mesh-gradient enrichment shimmer + one hero `colorEffect`/`layerEffect` surface. The mesh is on
+      the **card being read** and stops when the reading stops — a shimmer that never ends is a decoration;
+      one that ends is a status (D23). It is on the card surface and not the media placeholder: a wall of
+      loading cells is a shader bill paid on every scroll for nothing the cheap sweep doesn't already say.
+      The hero is the graph's substrate, and its agitation **is the simulation's `alpha`** — the ground
+      moves while the layout searches, stills when the forces cool, stirs under a node you pick up (D24).
+      A `colorEffect`, the cheapest kind, because the field never samples a neighbouring pixel. Two things
+      only the screen could say: an *additive* composite is invisible in light mode (white is already the
+      maximum), and SwiftPM does not compile Metal — the shader lives in the app target, which does.
 
 ## 9. Theming (verify: author a theme, force-quit, relaunch — every surface holds it)
 - [ ] 9.1 `Theme` value type over semantic color roles (background, surface, accent,

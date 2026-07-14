@@ -15,7 +15,6 @@ struct FeedView: View {
     /// layout it is trying to measure.
     @State private var width: CGFloat = 0
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(MediaMemory.self) private var memory
 
     private var columnWidth: CGFloat { Wall.columnWidth(in: width) }
@@ -77,8 +76,8 @@ struct FeedView: View {
                 // up exactly as much room as the bar takes, so the last card is reachable rather
                 // than sitting underneath the thing that is talking about it.
                 .safeAreaInset(edge: .bottom) { toast }
-                .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.85), value: store.undo)
-                .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.85), value: store.weaving)
+                .motion(Motion.reveal, value: store.undo)
+                .motion(Motion.reveal, value: store.weaving)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .sheet(
@@ -523,13 +522,12 @@ private struct CardTile: View {
     let open: () -> Void
     let move: (Card.Move) -> Void
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
     @FocusState private var focused: Bool
 
     var body: some View {
         Button(action: open) { face }
-            .buttonStyle(CardPress(reduceMotion: reduceMotion))
+            .buttonStyle(CardPress())
             .focusable()
             .focused($focused)
             .modifier(Moves(card: card.id, moves: moves, move: move))
@@ -551,9 +549,9 @@ private struct CardTile: View {
             // A card not picked, on a wall being picked from, steps back — so the ones that *are*
             // read as a set at a glance rather than as five checkmarks to be counted.
             .opacity(chosen == false ? 0.55 : 1)
-            .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.7), value: hovering)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: focused)
-            .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.8), value: chosen)
+            .motion(Motion.press, value: hovering)
+            .motion(Motion.reveal, value: focused)
+            .motion(Motion.reveal, value: chosen)
             // One element per card: a journey taps the card, not the third label inside it.
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier(AccessibilityID.card(card.id))
@@ -626,7 +624,7 @@ private struct CardTile: View {
             }
         }
         .frame(width: width)
-        .background(.background.secondary)
+        .background { CardSurface(working: card.enrichment == .pending) }
         .clipShape(RoundedRectangle(cornerRadius: CardMetrics.corner))
         .contentShape(RoundedRectangle(cornerRadius: CardMetrics.corner))
     }
@@ -678,7 +676,7 @@ private struct DraftTile: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(CardMetrics.padding)
         .frame(width: width)
-        .background(.background.secondary)
+        .background { CardSurface(working: true) }
         .clipShape(RoundedRectangle(cornerRadius: CardMetrics.corner))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(AccessibilityID.draft)
@@ -928,16 +926,14 @@ extension FeedReducer.Weaving.Failure {
 /// Releasing outside the card cancels it, and the card returns to rest without opening: a press
 /// is not a commitment until it ends where it started.
 private struct CardPress: ButtonStyle {
-    let reduceMotion: Bool
-
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .brightness(configuration.isPressed ? -0.02 : 0)
-            .animation(
-                reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.7),
-                value: configuration.isPressed
-            )
+            // A style is not a view, so it cannot read the environment — but the modifier it
+            // returns is, and does. Which is how the press learns about Reduce Motion without the
+            // card having to be told and then hand it down.
+            .motion(Motion.press, value: configuration.isPressed)
             .sensoryFeedback(.impact(weight: .light), trigger: configuration.isPressed) { _, pressed in
                 pressed
             }

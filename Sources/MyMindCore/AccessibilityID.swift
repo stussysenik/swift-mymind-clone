@@ -15,6 +15,10 @@ public enum AccessibilityID {
     public static let guestShowcase = "guest.root"
     /// The persistent invitation to make an account, shown throughout the guest session.
     public static let guestSignUp = "guest.signup"
+    /// The wall of a guest search's answer — so a journey can prove the question reached the corpus.
+    public static let guestSearchResults = "guest.search.results"
+    /// A guest question the showcase had no answer to.
+    public static let guestSearchEmpty = "guest.search.empty"
 
     /// The masonry grid itself, so a journey can scroll the thing that actually scrolls.
     public static let feedGrid = "feed.grid"

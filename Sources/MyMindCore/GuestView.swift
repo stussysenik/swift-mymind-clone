@@ -18,11 +18,31 @@ public struct GuestView: View {
     }
 
     public var body: some View {
-        ZStack(alignment: .bottom) {
-            content
-            signUpBanner
+        NavigationStack {
+            ZStack(alignment: .bottom) {
+                content
+                signUpBanner
+            }
+            .background(theme.background)
+            .searchable(
+                text: Binding(
+                    get: { store.search?.query ?? "" },
+                    set: { store.send(.searchEdited($0)) }
+                ),
+                isPresented: Binding(
+                    get: { store.search != nil },
+                    set: { store.send($0 ? .searchOpened : .searchDismissed) }
+                ),
+                prompt: "Search the showcase"
+            )
+            // A query is not a sentence — capitalised or autocorrected it is a different word than
+            // the one typed, which is the same reason the feed's field refuses both. (Only iOS has
+            // a keyboard with an opinion; the package builds for macOS so `swift test` needs none.)
+            #if os(iOS)
+                .textInputAutocapitalization(.never)
+            #endif
+            .autocorrectionDisabled()
         }
-        .background(theme.background)
         .sheet(isPresented: Binding(
             get: { store.examining != nil },
             set: { presented in if !presented { store.send(.detailDismissed) } }
@@ -35,8 +55,20 @@ public struct GuestView: View {
         .task { await store.send(.task).finish() }
     }
 
+    /// A search takes the wall: it is a different question, whose answer comes from wherever the
+    /// cards live, and leaving the showcase visible underneath would invite reading the results as
+    /// part of it.
     @ViewBuilder
     private var content: some View {
+        if let search = store.search {
+            answer(search)
+        } else {
+            showcase
+        }
+    }
+
+    @ViewBuilder
+    private var showcase: some View {
         switch store.status {
         case .loading:
             ProgressView()
@@ -55,17 +87,43 @@ public struct GuestView: View {
                 .accessibilityIdentifier(AccessibilityID.feedEmpty)
 
         case .loaded:
-            grid
+            masonry(store.cards.elements)
         }
     }
 
-    private var grid: some View {
+    /// The showcase's answer to a question. The order is load-bearing: an answer already up stays
+    /// up while a newer question is in flight (results for "swif" while "swift" is asked), a failed
+    /// question keeps whatever it had, and only a question that came back genuinely empty says so.
+    @ViewBuilder
+    private func answer(_ search: GuestReducer.Search) -> some View {
+        if search.query.isEmpty {
+            ContentUnavailableView("Search the showcase", systemImage: "magnifyingglass")
+        } else if !search.results.isEmpty {
+            masonry(search.results.elements)
+                .accessibilityIdentifier(AccessibilityID.guestSearchResults)
+        } else if search.failed {
+            ContentUnavailableView(
+                "Couldn't search",
+                systemImage: "wifi.exclamationmark",
+                description: Text("The search didn't answer. Nothing is lost — try again in a moment.")
+            )
+            .accessibilityIdentifier(AccessibilityID.guestSearchEmpty)
+        } else if search.asked != nil {
+            ContentUnavailableView.search(text: search.query)
+                .accessibilityIdentifier(AccessibilityID.guestSearchEmpty)
+        } else {
+            ProgressView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func masonry(_ cards: [Card]) -> some View {
         GeometryReader { proxy in
             let columnWidth = Self.columnWidth(in: proxy.size.width)
             ScrollView {
                 HStack(alignment: .top, spacing: CardMetrics.gutter) {
                     ForEach(
-                        Array(Masonry.columns(store.cards, count: Self.columnCount, width: columnWidth).enumerated()),
+                        Array(Masonry.columns(cards, count: Self.columnCount, width: columnWidth).enumerated()),
                         id: \.offset
                     ) { _, column in
                         LazyVStack(spacing: CardMetrics.gutter) {

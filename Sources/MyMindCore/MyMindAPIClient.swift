@@ -71,6 +71,11 @@ public struct MyMindAPIClient: Sendable {
     /// read read-only by state rather than by flag.
     public var publicFeed: @Sendable (_ limit: Int, _ offset: Int) async throws -> [Card]
 
+    /// The showcase, questioned without a token. The guest door's search (`open-guest-door`).
+    /// One list in the backend's order — the exact/related split stops at the live seam, because
+    /// the guest browse has no section to render it into. Another read: a guest still cannot write.
+    public var publicSearch: @Sendable (_ query: String) async throws -> [Card]
+
     /// One showcase card, unauthenticated. The guest detail's only fetch.
     public var publicCard: @Sendable (_ id: Card.ID) async throws -> Card
 
@@ -149,6 +154,7 @@ extension MyMindAPIClient: DependencyKey {
             publicFeed: { limit, offset in
                 try await client.publicFeed(limit: limit, offset: offset).map(Card.init)
             },
+            publicSearch: { try await client.publicSearch(query: $0).map(Card.init) },
             publicCard: { Card(try await client.publicCard(id: $0)) },
             unauthorizedEvents: { events }
         )

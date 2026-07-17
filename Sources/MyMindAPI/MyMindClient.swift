@@ -144,6 +144,25 @@ public struct MyMindClient: Sendable {
         }
     }
 
+    /// The public showcase, questioned. The guest door's search (`open-guest-door`).
+    ///
+    /// Same call as `search` with the token taken away — and with the exact/related split taken
+    /// away too. The contract still sends `exact_ids`, but the guest browse has no two-section
+    /// wall to spend that distinction on, so it stops here: what comes back is one list of cards
+    /// in the backend's own order. A GET, like every guest call — a question is not a write.
+    ///
+    /// `q` is `minLength: 1`; an empty question is not asked, which the reducer enforces above.
+    public func publicSearch(query: String) async throws -> [Components.Schemas.Card] {
+        let response = try await client.getV1PublicSearch(query: .init(q: query))
+
+        switch response {
+        case .ok(let ok):
+            return try ok.body.json.cards
+        case .undocumented(let status, _):
+            throw MyMindClientError.unexpectedStatus(status)
+        }
+    }
+
     /// One showcase card, unauthenticated. A 404 is a card that is not in the showcase —
     /// either it does not exist or it is not the owner's, and the guest door never says
     /// which. Thrown like any other answer a caller cannot use.

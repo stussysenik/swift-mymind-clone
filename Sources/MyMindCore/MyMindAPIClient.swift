@@ -65,6 +65,15 @@ public struct MyMindAPIClient: Sendable {
     /// on this device knows what the synthesis will say (D22).
     public var weave: @Sendable (_ ids: [Card.ID]) async throws -> Woven
 
+    /// One page of the public showcase — the owner's corpus, read without a token. The
+    /// guest door (`open-guest-door`). A guest reducer reaches for *this* and never for
+    /// `cards`, which needs a session; the two never mix, which is what makes a guest's
+    /// read read-only by state rather than by flag.
+    public var publicFeed: @Sendable (_ limit: Int, _ offset: Int) async throws -> [Card]
+
+    /// One showcase card, unauthenticated. The guest detail's only fetch.
+    public var publicCard: @Sendable (_ id: Card.ID) async throws -> Card
+
     /// Fires when the backend rejects our token. The middleware has already cleared it
     /// by the time this arrives — the app's only job is to stop pretending it has a
     /// session. Coalesced to the newest event: a burst of concurrent 401s is still one
@@ -137,6 +146,10 @@ extension MyMindAPIClient: DependencyKey {
                 case .unanswered: .unanswered
                 }
             },
+            publicFeed: { limit, offset in
+                try await client.publicFeed(limit: limit, offset: offset).map(Card.init)
+            },
+            publicCard: { Card(try await client.publicCard(id: $0)) },
             unauthorizedEvents: { events }
         )
     }()

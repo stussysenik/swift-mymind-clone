@@ -123,6 +123,43 @@ public struct MyMindClient: Sendable {
         }
     }
 
+    /// The public showcase feed — one page of the showcase owner's corpus, served
+    /// without a token. The guest door's read surface (`open-guest-door`): there is no
+    /// `view` and no shelf, because the server serves exactly one curated corpus and
+    /// this asks for a page of it. A guest holds no session, so nothing here touches the
+    /// keychain or the Bearer header.
+    public func publicFeed(limit: Int, offset: Int) async throws -> [Components.Schemas.Card] {
+        let response = try await client.getV1PublicFeed(
+            query: .init(
+                limit: .init(value2: Double(limit)),
+                offset: .init(value2: Double(offset))
+            )
+        )
+
+        switch response {
+        case .ok(let ok):
+            return try ok.body.json.cards
+        case .undocumented(let status, _):
+            throw MyMindClientError.unexpectedStatus(status)
+        }
+    }
+
+    /// One showcase card, unauthenticated. A 404 is a card that is not in the showcase —
+    /// either it does not exist or it is not the owner's, and the guest door never says
+    /// which. Thrown like any other answer a caller cannot use.
+    public func publicCard(id: String) async throws -> Components.Schemas.Card {
+        let response = try await client.getV1PublicCardsById(path: .init(id: id))
+
+        switch response {
+        case .ok(let ok):
+            return try ok.body.json
+        case .notFound:
+            throw MyMindClientError.unexpectedStatus(404)
+        case .undocumented(let status, _):
+            throw MyMindClientError.unexpectedStatus(status)
+        }
+    }
+
     /// The backend's own edges, and only those.
     ///
     /// The contract declares four kinds (semantic/tag/manual/temporal) and `mymind-api` writes

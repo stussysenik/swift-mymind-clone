@@ -65,6 +65,15 @@ public struct AuthView: View {
             }
             .font(.footnote)
             .disabled(store.isInFlight)
+
+            // The door for someone who wants to look before they commit. It asks for
+            // nothing — no email, no password — so it is never gated on the form, and it
+            // stays reachable even while a sign-in attempt is out.
+            Button("Browse as guest") {
+                store.send(.browseAsGuestTapped)
+            }
+            .font(.footnote.weight(.medium))
+            .accessibilityIdentifier(AccessibilityID.browseAsGuest)
         }
         .padding(28)
         .motion(Motion.reveal, value: store.status)

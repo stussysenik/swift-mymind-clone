@@ -16,6 +16,11 @@ public struct AppReducer {
     public enum Session: Equatable, Sendable {
         case launching
         case unauthenticated(AuthReducer.State)
+        /// A visitor browsing the public showcase read-only, before they have an account.
+        /// It is a third case, not a flavour of `authenticated`, because a guest holds no
+        /// token and can perform no write — modelling it as a stripped-down signed-in
+        /// session would be inviting exactly the writes it must not have (D3).
+        case guest(GuestReducer.State)
         case authenticated(FeedReducer.State)
     }
 
@@ -58,6 +63,19 @@ public struct AppReducer {
             }
         }
 
+        /// And the third: the guest showcase. Same adapter shape, so `session` stays the
+        /// single source of truth and the guest feature is scoped like any other child.
+        var guest: GuestReducer.State? {
+            get {
+                guard case let .guest(guest) = session else { return nil }
+                return guest
+            }
+            set {
+                guard let newValue, case .guest = session else { return }
+                session = .guest(newValue)
+            }
+        }
+
         public init(session: Session = .launching) {
             self.session = session
         }
@@ -71,6 +89,7 @@ public struct AppReducer {
         case sessionExpired
         case signOutTapped
         case auth(AuthReducer.Action)
+        case guest(GuestReducer.Action)
         case feed(FeedReducer.Action)
     }
 
@@ -117,12 +136,28 @@ public struct AppReducer {
                 state.session = .authenticated(FeedReducer.State())
                 return .none
 
-            case .auth, .feed:
+            case .auth(.delegate(.browseAsGuest)):
+                // No token was minted — `hasSession()` stays false, so the next cold
+                // launch still opens on sign-in. Browsing as a guest changes what is on
+                // screen, never what is on disk.
+                state.session = .guest(GuestReducer.State())
+                return .none
+
+            case .guest(.delegate(.signUpRequested)):
+                // The guest wants in. Straight to the form; the showcase, holding nothing
+                // of the user's, is simply let go.
+                state.session = .unauthenticated(AuthReducer.State(mode: .signUp))
+                return .none
+
+            case .auth, .guest, .feed:
                 return .none
             }
         }
         .ifLet(\.auth, action: \.auth) {
             AuthReducer()
+        }
+        .ifLet(\.guest, action: \.guest) {
+            GuestReducer()
         }
         .ifLet(\.feed, action: \.feed) {
             FeedReducer()

@@ -64,11 +64,16 @@ public struct AuthReducer {
         case binding(BindingAction<State>)
         case modeToggled
         case submitTapped
+        case browseAsGuestTapped
         case authResponse(Outcome)
         case delegate(Delegate)
 
         public enum Delegate: Equatable {
             case signedIn
+            /// The visitor chose to look before they commit. No credentials, no request —
+            /// the root swaps to the guest showcase, and this screen (with its half-typed
+            /// password) is gone.
+            case browseAsGuest
         }
     }
 
@@ -104,6 +109,11 @@ public struct AuthReducer {
                 return .run { [api] send in
                     await send(.authResponse(await attempt(api, mode, email, password)))
                 }
+
+            case .browseAsGuestTapped:
+                // A pure hand-off: browsing as a guest asks the backend for nothing here.
+                // The guest showcase does its own reading once the root has swapped to it.
+                return .send(.delegate(.browseAsGuest))
 
             case let .authResponse(outcome):
                 switch outcome {

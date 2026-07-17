@@ -64,6 +64,31 @@ struct AppReducerTests {
         await store.finish()
     }
 
+    @Test("browsing as a guest enters the read-only showcase and mints no token")
+    func browseAsGuest() async {
+        let store = TestStore(initialState: AppReducer.State(session: .unauthenticated(AuthReducer.State()))) {
+            AppReducer()
+        }
+
+        // No credentials, no request, no keychain write — a pure hand-off to the showcase.
+        await store.send(.auth(.browseAsGuestTapped))
+        await store.receive(.auth(.delegate(.browseAsGuest))) {
+            $0.session = .guest(GuestReducer.State())
+        }
+    }
+
+    @Test("a guest asking to sign up lands on the sign-up form")
+    func guestSignsUp() async {
+        let store = TestStore(initialState: AppReducer.State(session: .guest(GuestReducer.State()))) {
+            AppReducer()
+        }
+
+        await store.send(.guest(.signUpTapped))
+        await store.receive(.guest(.delegate(.signUpRequested))) {
+            $0.session = .unauthenticated(AuthReducer.State(mode: .signUp))
+        }
+    }
+
     @Test("signing out clears the token and does not wait for the keychain to say so")
     func signOutClearsToken() async {
         let cleared = LockIsolated(false)

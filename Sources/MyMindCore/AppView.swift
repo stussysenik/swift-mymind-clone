@@ -41,6 +41,13 @@ public struct AppView: View {
                         .accessibilityIdentifier(AccessibilityID.signInForm)
                 }
 
+            case .guest:
+                if let guest = store.scope(state: \.guest, action: \.guest) {
+                    GuestView(store: guest)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier(AccessibilityID.guestShowcase)
+                }
+
             case .authenticated:
                 if let feed = store.scope(state: \.feed, action: \.feed) {
                     FeedView(store: feed)

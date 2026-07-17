@@ -8,6 +8,13 @@ public enum AccessibilityID {
     public static let storefront = "storefront.root"
     /// The sign-in screen. Journeys assert it is *absent*.
     public static let signInForm = "auth.form"
+    /// The way in without an account, on the sign-in screen.
+    public static let browseAsGuest = "auth.guest"
+
+    /// The guest showcase shell — proof a journey started as a guest, browsing read-only.
+    public static let guestShowcase = "guest.root"
+    /// The persistent invitation to make an account, shown throughout the guest session.
+    public static let guestSignUp = "guest.signup"
 
     /// The masonry grid itself, so a journey can scroll the thing that actually scrolls.
     public static let feedGrid = "feed.grid"

@@ -104,6 +104,33 @@ Every session: repo gates green before handoff (`Scripts/ci.sh` here;
 session; if a session approaches ~300k tokens, stop and decompose rather than
 push through.
 
+## D8. Launch-to-testing critical path (re-review 2026-07-17)
+
+The original D1 ordering optimizes visibility-per-risk; a TestFlight-ASAP goal
+re-cuts it. Findings that forced the re-cut:
+
+- **The client cannot reach the live database.** `project.yml` pins
+  `MYMIND_API_BASE_URL=localhost:3001` in every scheme, and the app target's
+  Info.plist injection (`$(MYMIND_API_BASE_URL)`) resolves to *empty* in a
+  plain archive, so `MyMindConfiguration.serverURL` falls back to
+  `localDevelopmentURL` — a TestFlight build ships pointed at localhost. The
+  live origin is `https://api.178.105.136.131.sslip.io` (verified 2026-07-17:
+  `/health` ok, Let's Encrypt cert valid, `401` on unauthenticated `/v1/graph`).
+  This is WS0 — one configuration task, and it gates every end-to-end claim
+  the other workstreams make.
+- **WS1 is execution, not investigation.** mymind-api's
+  `materialize-graph-edges` already found the root cause (bare-string owner
+  scope in `linkSemantic`), wrote and tested the fix, and snapshotted live;
+  what remains is deploy → Pass C → distribution check → client screenshot.
+- **WS3 and WS5 do not gate a closed test.** No card cap is needed while every
+  install is an invited tester, and the corpus rebuild is the only workstream
+  that can lose data — it should run when the product around it is already in
+  testers' hands, not before. Both stay in this change as fast-follows.
+
+Critical path: **WS0 → WS1(finish) → WS2 → WS6**. Day-to-day flows a tester
+must survive: guest browse → sign-up → capture → search → detail → graph
+(2D and 3D) → theming — 6.2's smoke enumerates exactly these.
+
 ## Open questions (safe defaults chosen, flag to user)
 
 - OQ1: free-tier cap number (D4 says 100).

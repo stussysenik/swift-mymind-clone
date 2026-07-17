@@ -48,7 +48,10 @@ targets:
         Debug:
           MYMIND_API_BASE_URL: http://localhost:3001
         Release:
-          MYMIND_API_BASE_URL: http://localhost:3001
+          # WS0: a Release/TestFlight archive must reach the live backend and never
+          # fall back to localhost. The origin is one Coolify field away from
+          # api.<domain> — the client only ever learns it here, never in code (0.3).
+          MYMIND_API_BASE_URL: https://api.178.105.136.131.sslip.io
 
   # The storefront tier: journeys driven through the real app. It links MyMindCore for
   # `AccessibilityID` alone — the ids are a compiled contract, not two copies of a string.

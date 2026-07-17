@@ -1,5 +1,12 @@
 # Tasks
 
+Launch-critical path (re-review 2026-07-17): **WS0 → WS1 → WS2 → WS6** puts a
+build in a stranger's hands. WS3 and WS5 are explicitly deferred to
+post-TestFlight fast-follows — nothing in a closed test needs a card cap, and
+the corpus rebuild only sharpens what the fidelity quarantine (2.1) already
+hides. WS4 is built (4.3 folds into 6.1's device pass; 4.4 is an a11y
+follow-up, not a launch gate).
+
 Executor notes (read first):
 - Backend tasks run in `/Users/s3nik/Desktop/mymind-api`; client tasks here.
 - **Guardrail**: any task that mutates the live store starts with a fresh
@@ -10,12 +17,21 @@ Executor notes (read first):
 - One workstream per agent session; scaffold the mymind-api openspec change
   named in each section before its first code task.
 
+## 0. WS0 — Point the client at the live backend (client; verify: a Release build signs in and loads the real corpus)
+- [x] 0.1 Release config points at live (`project.yml:54` Release → `https://api.178.105.136.131.sslip.io`; Debug keeps `localhost:3001`). `Configuration.resolve` hardened so a blank/absent injection falls back detectably; guard test `releaseConfigurationTargetsLiveBackend` reads `project.yml` and fails on localhost/non-TLS — proven red against the pre-fix config, green after (`swift test --filter ConfigurationTests`, 5/5; full suite 150/150)
+- [ ] 0.2 Live smoke from the app: sign in against live, feed/search/detail/graph load the actual corpus (~3,252 cards); record what breaks — this is the first time the client meets the real database *(device task — user's testing session; folds into 6.2)*
+- [x] 0.3 Custom-domain future recorded at `project.yml:51-53`: the sslip.io host is one Coolify field from `api.<domain>`; the client only ever learns the origin through this config, never code
+
 ## 1. WS1 — Materialize graph edges (backend; verify: `GET /v1/graph` returns edges, client graph draws them unchanged)
-- [ ] 1.1 Scaffold `materialize-graph-edges` change in mymind-api; snapshot live store
-- [ ] 1.2 Run `scripts/backfill-verify.ts` planted-fixture gate against staging/local — green before touching live
-- [ ] 1.3 Run Pass C via `scripts/backfill-http.ts` against live; record edge count
+Status from mymind-api `materialize-graph-edges` (tasks 1–4 done there): live
+already holds 7,946 edges; root cause of the silent writer was a bare-string
+owner scope in `linkSemantic`, fix written and tested (26/26 green), snapshot
+taken (`backups/pre-edges-fix-20260714-040450.surql`). Remaining is execution:
+- [x] 1.1 Scaffold `materialize-graph-edges` change in mymind-api; snapshot live store — done in mymind-api (see status above)
+- [x] 1.2 Run `scripts/backfill-verify.ts` planted-fixture gate against staging/local — superseded by the red/green `linkSemantic` fix in mymind-api (its tasks 2–3)
+- [ ] 1.3 Deploy the fix (push → Coolify → `/health` green), then run Pass C via `scripts/backfill-http.ts edges` against live; record edge count; clean up the `graphprobe-*@verify.dev` diagnosis artifacts
 - [ ] 1.4 Inspect edge distribution (degree histogram via one SurrealQL query); if near-zero or hairball, tune `SEMANTIC_EDGE_THRESHOLD` per design D2 and re-run (idempotent)
-- [ ] 1.5 Verify from the client with no client changes: open graph, edges render; record a screenshot in the change
+- [ ] 1.5 Verify from the client with no client changes (requires WS0): open graph, edges render; record a screenshot in the change
 
 ## 2. WS2 — Guest door (backend + client; verify: fresh install → browse showcase, zero writes possible)
 - [ ] 2.1 Backend: scaffold `open-guest-door` in mymind-api reconciled with `enforce-content-fidelity` (implement its public-routes subset: `GET /v1/public/feed|search|cards/:id` scoped to `SHOWCASE_USER_ID`, plus minimum fidelity quarantine so audited-bad images are excluded)
@@ -24,18 +40,21 @@ Executor notes (read first):
 - [ ] 2.4 Client: guest feed/search/detail read the public endpoints; capture, weave, moves, tag edit, theming persistence absent by state (TestStore proves a guest session cannot emit a write action)
 - [ ] 2.5 Client: persistent sign-up banner; guest → sign-up → authenticated handoff (TestStore + journey)
 
-## 3. WS3 — Plans and limits (backend + client; verify: 101st card refused for free user, owner unaffected)
+## 3. WS3 — Plans and limits (backend + client; verify: 101st card refused for free user, owner unaffected) — **DEFERRED post-TestFlight**: a closed test has no free tier to police; ships before any public/paid door opens
 - [ ] 3.1 Backend: scaffold `enforce-plan-limits`; `user.plan` field (`free` default, schema + OpenAPI); one-off system script flips owner to `unlimited`
 - [ ] 3.2 Backend: enforce cap (design D4, default 100) in `POST /v1/cards` + `POST /v1/weave`; typed limit error in the OpenAPI document; tests: free-at-cap refused, unlimited passes, deleted cards don't count
 - [ ] 3.3 Client: regenerate OpenAPI client; map limit error to upgrade sheet (honest v1 copy per D4); TestStore: capture-at-cap shows sheet, draft preserved
 - [ ] 3.4 Record follow-up change stub: StoreKit 2 subscription + server entitlement — out of scope here, not forgotten
 
 ## 4. WS4 — 3D graph (client; verify: simulation tests green in both dimensions, 3D interactive on device)
-- [ ] 4.1 Generalize simulation vectors to SIMD3 with z-frozen 2D case (design D5); all existing determinism/convergence tests pass unchanged; add same tests for 3D
-- [ ] 4.2 `SceneView` renderer: theme-colored nodes by card type, edge lines, orbit/pinch camera, hit-test → card detail; 2D remains default, 3D a toolbar toggle
+- [x] 4.1 Generalize simulation vectors to SIMD3 with z-frozen 2D case (design D5); all existing determinism/convergence tests pass unchanged; add same tests for 3D — `swift test --filter GraphSimulationTests` 14/14 green, incl. `planarSeedNeverLeavesThePlane` (the z-frozen claim, proven exactly rather than approximately)
+- [x] 4.2 `SceneView` renderer: theme-colored nodes by card type, edge lines, orbit/pinch camera, hit-test → card detail; 2D remains default, 3D a toolbar toggle — `Sources/MyMindCore/GraphSpatialView.swift`; `swift build` + `flowdeck build` both clean (zero warnings in `Sources/`), `GraphSceneTests` 3/3 green
+  - Deviation from D5, deliberate: SwiftUI's `SceneView` renders a scene but exposes no hit-test, so a tap could never become a card. Uses `SCNView` via a representable instead — same SceneKit renderer, plus the `hitTest` the task actually requires.
+  - Carried loss, recorded not hidden: SceneKit line primitives have no dash, and one material cannot vary down a line strip — so in 3D an edge's `weight` is folded into a per-kind opacity. Colour + opacity keeps two channels (the 2D screen's "never colour alone" rule); per-edge weight does not survive.
 - [ ] 4.3 Perf: 500-node 3D scene holds 60fps on device; record measurement
+- [ ] 4.4 A11y gap opened by 4.2: the 3D scene is one SceneKit surface with no per-node accessibility element (2D stays default and keeps one element per card, and the scene says so in its label). Project node positions through `SCNView.projectPoint` to give the spatial view the same per-node buttons — a graph a test cannot reach is a graph VoiceOver cannot reach either.
 
-## 5. WS5 — Corpus rebuild by re-import (backend; verify: counts reconcile, spot-checks pass, rollback path proven)
+## 5. WS5 — Corpus rebuild by re-import (backend; verify: counts reconcile, spot-checks pass, rollback path proven) — **DEFERRED post-TestFlight**: the only workstream that can destroy data; the fidelity quarantine (2.1) already keeps audited-bad images out of the shop window
 - [ ] 5.1 Scaffold `rebuild-corpus-by-reimport`; snapshot live; build the **inventory report** of post-import creations/edits/weaves/moves (design D6 step 2)
 - [ ] 5.2 **HUMAN CHECKPOINT — STOP: user reviews inventory report and approves before any staging write**
 - [ ] 5.3 Staging namespace: fresh Supabase import with `enrichment_status='pending'`; full enrichment + embedding + fidelity + dedupe runs to completion; record counts
@@ -44,7 +63,7 @@ Executor notes (read first):
 - [ ] 5.6 Cutover by config swap; old namespace retained ≥ 1 week; record rollback command in the change
 
 ## 6. WS6 — Ship close-out (verify: TestFlight build installable by a non-owner)
-- [ ] 6.1 Client `build-ios-client-v1` §10: MetricKit subscriber, scroll signpost test, device measurements recorded
+- [ ] 6.1 Client `build-ios-client-v1` §10: MetricKit subscriber, scroll signpost test, device measurements recorded — fold WS4's 4.3 (500-node 3D at 60fps) into this same device pass
 - [ ] 6.2 Client §11: full smoke on device against live backend (guest AND authenticated paths); no inference keys in binary; `openspec validate --strict` both changes
 - [ ] 6.3 Backend: minimal CI workflow (`bun test` + typecheck) in mymind-api
 - [ ] 6.4 TestFlight: signing, privacy nutrition labels, build upload; a non-owner account installs, browses as guest, signs up, hits nothing broken

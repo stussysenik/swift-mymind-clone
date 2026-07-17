@@ -15,10 +15,23 @@ public enum MyMindConfiguration {
         environment: [String: String] = ProcessInfo.processInfo.environment,
         bundle: Bundle = .main
     ) -> URL {
-        let configured = environment[baseURLKey]
-            ?? bundle.object(forInfoDictionaryKey: baseURLKey) as? String
+        resolve(
+            environmentValue: environment[baseURLKey],
+            plistValue: bundle.object(forInfoDictionaryKey: baseURLKey) as? String
+        )
+    }
 
-        guard let configured, let url = URL(string: configured) else {
+    /// The pure resolution the app ships on: the environment overrides the Info.plist
+    /// injection, and a missing *or blank* value — an unexpanded `$(MYMIND_API_BASE_URL)`
+    /// in a mis-configured archive — falls back to local dev. That fallback is the exact
+    /// WS0 hazard: a Release build silently pointed at a server the tester's phone has
+    /// no localhost for. Kept a distinct function so the fallback is reachable by a test
+    /// without an app bundle; the guard against it actually reaching a shipped build
+    /// lives in `project.yml` (Release → the live origin) and is covered by test.
+    static func resolve(environmentValue: String?, plistValue: String?) -> URL {
+        let configured = (environmentValue ?? plistValue)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let configured, !configured.isEmpty, let url = URL(string: configured) else {
             return localDevelopmentURL
         }
         return url

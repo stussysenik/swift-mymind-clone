@@ -143,4 +143,59 @@ struct ConfigurationTests {
         let url = MyMindConfiguration.serverURL(environment: [:], bundle: Bundle(for: NSNull.self))
         #expect(url == MyMindConfiguration.localDevelopmentURL)
     }
+
+    @Test("environment overrides the Info.plist injection")
+    func environmentOverridesPlist() {
+        let url = MyMindConfiguration.resolve(
+            environmentValue: "https://env.example",
+            plistValue: "https://plist.example"
+        )
+        #expect(url == URL(string: "https://env.example"))
+    }
+
+    // WS0: `$(MYMIND_API_BASE_URL)` expanding to empty (or whitespace) in a mis-built
+    // archive must fall back, not resolve to a broken origin.
+    @Test("blank or absent injection falls back to local dev", arguments: [nil, "", "   ", "\n"] as [String?])
+    func blankInjectionFallsBack(_ value: String?) {
+        let url = MyMindConfiguration.resolve(environmentValue: value, plistValue: value)
+        #expect(url == MyMindConfiguration.localDevelopmentURL)
+    }
+
+    // WS0's actual disaster: a Release archive pinned at localhost, unreachable from a
+    // tester's phone. Reads the committed project.yml and fails if the Release origin is
+    // ever localhost or non-TLS — red against the pre-WS0 config, green after.
+    @Test("Release configuration targets the live backend, never localhost")
+    func releaseConfigurationTargetsLiveBackend() throws {
+        let value = try releaseBaseURL()
+        #expect(value.hasPrefix("https://"), "Release must ship TLS, got \(value)")
+        #expect(!value.contains("localhost"), "Release must not ship localhost, got \(value)")
+        #expect(!value.contains("127.0.0.1"), "Release must not ship loopback, got \(value)")
+    }
+
+    /// Reads `configs.Release.MYMIND_API_BASE_URL` out of `project.yml` without a YAML
+    /// dependency: find the `Release:` block, then its first non-comment key line.
+    private func releaseBaseURL() throws -> String {
+        let repoRoot = URL(filePath: #filePath)
+            .deletingLastPathComponent()  // MyMindAPITests
+            .deletingLastPathComponent()  // Tests
+            .deletingLastPathComponent()  // repo root
+        let key = MyMindConfiguration.baseURLKey
+        let lines = try String(contentsOf: repoRoot.appending(path: "project.yml"), encoding: .utf8)
+            .components(separatedBy: .newlines)
+
+        guard let releaseIndex = lines.firstIndex(where: {
+            $0.trimmingCharacters(in: .whitespaces) == "Release:"
+        }) else {
+            throw ConfigurationError.missing("Release: block in project.yml")
+        }
+        for line in lines[(releaseIndex + 1)...] {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty || trimmed.hasPrefix("#") { continue }
+            guard trimmed.hasPrefix("\(key):") else { break }
+            return trimmed.dropFirst("\(key):".count).trimmingCharacters(in: .whitespaces)
+        }
+        throw ConfigurationError.missing("\(key) under Release: in project.yml")
+    }
+
+    private enum ConfigurationError: Error { case missing(String) }
 }

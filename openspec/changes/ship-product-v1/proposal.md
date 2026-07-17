@@ -16,6 +16,12 @@ it is written to be executed by an agent (Opus 4.8) across two repos.
 Two repos. Backend work lands in `/Users/s3nik/Desktop/mymind-api` (as its own
 openspec changes, scaffolded per workstream); client work lands here.
 
+- **WS0 — Point the client at the live backend** (client, added by the
+  2026-07-17 re-review): carry the live origin
+  (`https://api.178.105.136.131.sslip.io`) into the Release/TestFlight
+  configuration. Today every scheme pins localhost and an archive falls back
+  to `localDevelopmentURL` — no build that leaves this machine can load the
+  actual database. Gates everything below.
 - **WS1 — Materialize graph edges** (backend, execute-only): run the Pass C
   semantic-edge backfill that `reembed-live-corpus` explicitly deferred. The
   writer (`src/semantic.ts:refreshSemanticEdges`) and the driver

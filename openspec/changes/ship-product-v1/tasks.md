@@ -62,8 +62,8 @@ taken (`backups/pre-edges-fix-20260714-040450.surql`). Remaining is execution:
 - [ ] 5.5 Verify gate: count reconciliation, planted spot-checks, Pass C edges present, `/v1/search` + `/v1/graph` sane from the client
 - [ ] 5.6 Cutover by config swap; old namespace retained ≥ 1 week; record rollback command in the change
 
-## 6. WS6 — Ship close-out (verify: TestFlight build installable by a non-owner)
-- [ ] 6.1 Client `build-ios-client-v1` §10: MetricKit subscriber, scroll signpost test, device measurements recorded — fold WS4's 4.3 (500-node 3D at 60fps) into this same device pass
-- [ ] 6.2 Client §11: full smoke on device against live backend (guest AND authenticated paths); no inference keys in binary; `openspec validate --strict` both changes
-- [ ] 6.3 Backend: minimal CI workflow (`bun test` + typecheck) in mymind-api
-- [ ] 6.4 TestFlight: signing, privacy nutrition labels, build upload; a non-owner account installs, browses as guest, signs up, hits nothing broken
+## 6. WS6 — Ship close-out (verify: TestFlight build installable by a non-owner). Device + TestFlight steps live in `RUNBOOK.md`.
+- [~] 6.1 Client §10 **code landed**: MetricKit subscriber (`App/MetricSubscriber.swift` — launch, hitch ratio, and diagnostics handed to the unified log as MetricKit's own JSON; no analytics service invented that the app does not have) wired once in `MyMindApp`; and the scroll regression gate (`UITests/PerformanceJourneys.swift`, `XCTOSSignpostMetric.scrollDecelerationMetric`). App target `flowdeck build` clean. **Device measurement pending** (10.3, → RUNBOOK): launch ≤400 ms, hitch <5 ms/s, zero hangs >250 ms, plus WS4 4.3's 500-node 3D at 60fps — on a physical release build
+- [ ] 6.2 Client §11 (→ RUNBOOK): full smoke on device against live (guest incl. **search** AND authenticated paths); no inference keys in binary — *source already clean, no keys in `Sources/` or `project.yml`*, the binary `strings` check is the device pass; `openspec validate --strict` both changes
+- [x] 6.3 Backend: minimal CI workflow (`.github/workflows/ci.yml`) — `bun install --frozen-lockfile` → typecheck → `bun test`, on every PR and every merge to main; bun pinned to 1.3.14; verified green locally end to end
+- [ ] 6.4 TestFlight (→ RUNBOOK): **deploy prerequisite** — set `SHOWCASE_USER_ID` in Coolify and redeploy so the guest door leaves 404; then signing, privacy nutrition labels, build upload; a non-owner installs, browses the showcase (incl. search), signs up, hits nothing broken

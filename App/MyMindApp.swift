@@ -8,6 +8,13 @@ import SwiftUI
 struct MyMindApp: App {
     @State private var store = MyMindApp.makeStore()
 
+    #if canImport(MetricKit)
+        /// Wired once, for the life of the process: the subscriber registers with `MXMetricManager`
+        /// in its initializer, and is held here so the subscription outlives the call. Field
+        /// telemetry (§10) — the launch and scroll-hitch numbers the budget is written in.
+        private let metrics = MetricSubscriber()
+    #endif
+
     /// The store, and the one thing that has to happen before there is one.
     ///
     /// `AppReducer.State()` reads the persisted themes as it is constructed (`@Shared`), so a

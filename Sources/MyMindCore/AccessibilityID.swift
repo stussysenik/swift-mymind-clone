@@ -66,6 +66,9 @@ public enum AccessibilityID {
     public static let graph = "feed.graph"
     public static let graphCanvas = "graph.canvas"
     public static let graphSettle = "graph.settle"
+    /// The same graph, off the plane — and the control that takes it there.
+    public static let graphScene = "graph.scene"
+    public static let graphDimension = "graph.dimension"
     public static func graphNode(_ id: String) -> String { "graph.node.\(id)" }
 
     /// The two things a graph can be other than a picture: no cards at all, and cards with nothing

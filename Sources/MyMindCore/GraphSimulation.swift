@@ -10,8 +10,12 @@ import simd
 public struct GraphState: Equatable, Sendable {
     public struct Node: Equatable, Sendable {
         public let id: Card.ID
-        public var position: SIMD2<Double>
-        public var velocity: SIMD2<Double> = .zero
+        /// Three components whatever the screen shows. The physics never asks which dimension it
+        /// is in: seed every `z` at zero and every force stays in the plane, so `z` *remains* zero
+        /// and the 2D graph is this same simulation looked at from straight above. The dimension
+        /// lives entirely in the seeding (see `init(_:dimension:)`), never in the stepping.
+        public var position: SIMD3<Double>
+        public var velocity: SIMD3<Double> = .zero
     }
 
     /// An edge, resolved to *indices*. The simulation reads this array once per node per frame;
@@ -147,7 +151,7 @@ public enum GraphSimulation {
         let count = state.nodes.count
         guard count > 1 else { return next }
 
-        var forces = [SIMD2<Double>](repeating: .zero, count: count)
+        var forces = [SIMD3<Double>](repeating: .zero, count: count)
 
         // Every pair shoves every other pair apart. O(n²), deliberately: it is the honest,
         // obvious solution, and at the corpus this app actually holds it is nowhere near the
@@ -163,15 +167,17 @@ public enum GraphSimulation {
                 // along a direction derived from their indices — deterministic, so this stays a
                 // pure function, and different for each pair, so a whole pile does not leave in
                 // convoy.
-                let direction: SIMD2<Double>
+                let direction: SIMD3<Double>
                 let falloff: Double
                 if distanceSquared > 0.0001 {
                     let distance = distanceSquared.squareRoot()
                     direction = offset / distance
                     falloff = distanceSquared
                 } else {
+                    // In-plane on purpose, even in three dimensions: it still separates the pair,
+                    // and it is what keeps a z seeded at zero *at* zero — the 2D case's whole claim.
                     let angle = Double(i &* 31 &+ j) * 0.7
-                    direction = SIMD2(cos(angle), sin(angle))
+                    direction = SIMD3(cos(angle), sin(angle), 0)
                     falloff = 0.0001
                 }
 
@@ -268,6 +274,13 @@ private extension Double {
     var cbrt: Double { Foundation.cbrt(self) }
 }
 
+/// Which space the picture lives in. The simulation itself never knows: a planar seed keeps every
+/// force in the plane, so the dimension is decided here, once, and the stepping is one code path.
+public enum GraphDimension: Sendable {
+    case planar
+    case spatial
+}
+
 extension GraphState {
     /// Where the nodes start.
     ///
@@ -276,8 +289,9 @@ extension GraphState {
     /// assertion in the test suite a coin toss. So the nodes are placed on a phyllotactic spiral
     /// (the golden angle — the one sunflowers use), which is the cheapest way to get points that
     /// are *evenly spread and nowhere coincident* without asking for a random number. The forces
-    /// take it from there.
-    public init(_ graph: Graph) {
+    /// take it from there. Spatially, the same idea one dimension up: a Fibonacci lattice through
+    /// the ball — ∛ of the index for even *volume*, where the disc took √ for even area.
+    public init(_ graph: Graph, dimension: GraphDimension = .planar) {
         let index = Dictionary(
             uniqueKeysWithValues: graph.nodes.enumerated().map { ($0.element.id, $0.offset) }
         )
@@ -297,12 +311,29 @@ extension GraphState {
         let goldenAngle = .pi * (3 - 5.0.squareRoot())
         nodes = graph.nodes.enumerated().map { offset, card in
             let angle = Double(offset) * goldenAngle
-            // √ of the index, so the nodes fill the *disc* evenly instead of crowding its rim —
-            // the golden angle is what keeps them off each other's toes while they do (it is the
-            // one sunflowers use, and it is here because it is the cheapest way to get points that
-            // are evenly spread and nowhere coincident without asking for a random number).
-            let radius = extent * (Double(offset) / count).squareRoot()
-            return Node(id: card.id, position: SIMD2(cos(angle) * radius, sin(angle) * radius))
+            switch dimension {
+            case .planar:
+                // √ of the index, so the nodes fill the *disc* evenly instead of crowding its rim —
+                // the golden angle is what keeps them off each other's toes while they do (it is the
+                // one sunflowers use, and it is here because it is the cheapest way to get points
+                // that are evenly spread and nowhere coincident without asking for a random number).
+                // z is zero, and because every force is then in-plane, zero it stays.
+                let radius = extent * (Double(offset) / count).squareRoot()
+                return Node(id: card.id, position: SIMD3(cos(angle) * radius, sin(angle) * radius, 0))
+            case .spatial:
+                // The Fibonacci lattice: latitudes marched evenly down the sphere, longitudes a
+                // golden angle apart, and ∛ of the index so the *ball* fills evenly the way the
+                // disc did. Off the plane from the first frame — a volume seeded flat would stay
+                // flat, exactly the property the planar case is built on.
+                let fraction = (Double(offset) + 0.5) / (count + 1)
+                let pole = 1 - 2 * fraction
+                let ring = (1 - pole * pole).squareRoot()
+                let radius = extent * fraction.cbrt
+                return Node(
+                    id: card.id,
+                    position: SIMD3(cos(angle) * ring, sin(angle) * ring, pole) * radius
+                )
+            }
         }
 
         links = graph.edges.compactMap { edge in

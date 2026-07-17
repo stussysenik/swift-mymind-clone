@@ -43,6 +43,12 @@ struct GraphView: View {
     /// that had just framed it would be arguing with them.
     @State private var framed = false
 
+    /// Which space the mind is being drawn in. The 2D screen is the default and stays the default:
+    /// it is the one with the substrate, the labels, and an accessibility element per node, and it
+    /// is the one a person can read. Three dimensions is a way of *looking*, offered — not the
+    /// picture demoted to a projection of one.
+    @State private var dimension: GraphDimension = .planar
+
     /// Everything the draw needs that the *simulation* does not carry: how connected each node is,
     /// what each node is called, and what each edge is claiming.
     ///
@@ -100,46 +106,15 @@ struct GraphView: View {
         GeometryReader { proxy in
             let size = proxy.size
 
+            // One clock, both pictures. The simulation is the same simulation whichever space it is
+            // drawn in — so the tick that advances it, and the settling that pauses it, are shared
+            // rather than reimplemented per renderer.
             TimelineView(.animation(minimumInterval: 1 / 60, paused: simulation.isSettled)) { timeline in
-                Canvas(opaque: false) { context, size in
-                    draw(in: &context, size: size)
-                }
-                // The ground under the graph, and it is the graph's own physics: the substrate's
-                // agitation is `alpha`, the annealing temperature that decides how much of the
-                // forces still apply. The mind moves while it is finding its shape and stills when
-                // it is found — and stirs again under a node you pick up, because a held node is
-                // what reheats the simulation. Same tick, same pause: when the layout settles this
-                // timeline stops, and the shader stops with it.
-                .background {
-                    Substrate(
-                        size: size,
-                        elapsed: timeline.date.phase,
-                        heat: simulation.alpha,
-                        accent: theme.accent
-                    )
-                }
-                // The simulation is advanced *here* rather than inside the draw: a canvas that
-                // mutated state while it was being rendered would be a canvas rendering something
-                // other than what it was handed.
-                .onChange(of: timeline.date) { _, now in advance(to: now) }
-            }
-            .accessibilityChildren { nodeElements(in: size) }
-            .accessibilityIdentifier(AccessibilityID.graphCanvas)
-            .contentShape(.rect)
-            .gesture(drag(in: size))
-            .simultaneousGesture(magnify)
-            .onTapGesture { point in
-                guard let index = node(nearest: point, in: size) else { return }
-                store.send(.examining(simulation.nodes[index].id))
-            }
-            // The camera is pointed at the graph the moment the graph stops moving — keyed off the
-            // settling itself rather than off a tick, because a graph that arrives already settled
-            // (reduce-motion, below) never ticks at all, and would otherwise never be framed.
-            .onChange(of: simulation.isSettled, initial: true) { _, atRest in
-                guard atRest, !framed else { return }
-                withAnimation(reduceMotion ? nil : Motion.survey) {
-                    frame(in: size)
-                }
+                picture(in: size, at: timeline.date)
+                    // The simulation is advanced *here* rather than inside the draw: a canvas that
+                    // mutated state while it was being rendered would be a canvas rendering
+                    // something other than what it was handed.
+                    .onChange(of: timeline.date) { _, now in advance(to: now) }
             }
         }
         .background(theme.background)
@@ -151,6 +126,21 @@ struct GraphView: View {
             .navigationBarTitleDisplayMode(.inline)
         #endif
         .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                // A toggle, not a mode switch: the label says where the tap *goes*, which is the
+                // only thing the user is deciding.
+                Button(
+                    dimension == .planar ? "View in three dimensions" : "View flat",
+                    systemImage: dimension == .planar ? "rotate.3d" : "square.on.square"
+                ) {
+                    dimension = dimension == .planar ? .spatial : .planar
+                    // The seed is where the dimension lives, so changing it means seeding again —
+                    // and the layout is deterministic, so this is the same mind, re-found, not a
+                    // different one.
+                    reseed(graph)
+                }
+                .accessibilityIdentifier(AccessibilityID.graphDimension)
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button("Settle", systemImage: "arrow.counterclockwise") { reseed(graph) }
                     .accessibilityIdentifier(AccessibilityID.graphSettle)
@@ -171,6 +161,70 @@ struct GraphView: View {
     }
 
     // MARK: - Drawing
+
+    /// The mind, in whichever space it is being looked at.
+    ///
+    /// The gestures live on the flat branch and not out here, because they are not shared: in three
+    /// dimensions the camera belongs to SceneKit, and a pan gesture layered over an orbit controller
+    /// is two hands on one wheel. Same for the framing — a camera that must be *aimed* only exists
+    /// on a canvas that has no camera of its own.
+    @ViewBuilder
+    private func picture(in size: CGSize, at date: Date) -> some View {
+        switch dimension {
+        case .planar:
+            Canvas(opaque: false) { context, size in
+                draw(in: &context, size: size)
+            }
+            // The ground under the graph, and it is the graph's own physics: the substrate's
+            // agitation is `alpha`, the annealing temperature that decides how much of the forces
+            // still apply. The mind moves while it is finding its shape and stills when it is found
+            // — and stirs again under a node you pick up, because a held node is what reheats the
+            // simulation. Same tick, same pause: when the layout settles this timeline stops, and
+            // the shader stops with it.
+            .background {
+                Substrate(
+                    size: size,
+                    elapsed: date.phase,
+                    heat: simulation.alpha,
+                    accent: theme.accent
+                )
+            }
+            .accessibilityChildren { nodeElements(in: size) }
+            .accessibilityIdentifier(AccessibilityID.graphCanvas)
+            .contentShape(.rect)
+            .gesture(drag(in: size))
+            .simultaneousGesture(magnify)
+            .onTapGesture { point in
+                guard let index = node(nearest: point, in: size) else { return }
+                store.send(.examining(simulation.nodes[index].id))
+            }
+            // The camera is pointed at the graph the moment the graph stops moving — keyed off the
+            // settling itself rather than off a tick, because a graph that arrives already settled
+            // (reduce-motion) never ticks at all, and would otherwise never be framed.
+            .onChange(of: simulation.isSettled, initial: true) { _, atRest in
+                guard atRest, !framed else { return }
+                withAnimation(reduceMotion ? nil : Motion.survey) {
+                    frame(in: size)
+                }
+            }
+
+        case .spatial:
+            GraphSpatialView(
+                state: simulation,
+                kinds: kinds,
+                degrees: degrees,
+                species: species,
+                theme: theme,
+                examine: { store.send(.examining($0)) }
+            )
+            .accessibilityIdentifier(AccessibilityID.graphScene)
+            // Said plainly, because SceneKit renders one surface and a VoiceOver user standing on it
+            // has no nodes to land on — the flat screen is the one with an element per card, and it
+            // is the default for exactly that reason. Naming the shape here is honest; pretending
+            // this view is navigable would not be.
+            .accessibilityLabel("Connections in three dimensions. Switch to the flat view to move between cards.")
+        }
+    }
 
     private func draw(in context: inout GraphicsContext, size: CGSize) {
         for (index, link) in simulation.links.enumerated() {
@@ -288,18 +342,21 @@ struct GraphView: View {
 
     // MARK: - The camera, and the finger
 
-    /// World → screen. The one place the two coordinate systems meet.
-    private func screen(_ world: SIMD2<Double>, in size: CGSize) -> CGPoint {
+    /// World → screen. The one place the two coordinate systems meet. `z` is ignored rather than
+    /// projected: on this screen it is zero by construction (a planar seed stays planar), so the
+    /// straight-down view *is* the picture, not an approximation of one.
+    private func screen(_ world: SIMD3<Double>, in size: CGSize) -> CGPoint {
         CGPoint(
             x: size.width / 2 + world.x * zoom + pan.width,
             y: size.height / 2 + world.y * zoom + pan.height
         )
     }
 
-    private func world(_ point: CGPoint, in size: CGSize) -> SIMD2<Double> {
-        SIMD2(
+    private func world(_ point: CGPoint, in size: CGSize) -> SIMD3<Double> {
+        SIMD3(
             (point.x - size.width / 2 - pan.width) / zoom,
-            (point.y - size.height / 2 - pan.height) / zoom
+            (point.y - size.height / 2 - pan.height) / zoom,
+            0
         )
     }
 
@@ -419,7 +476,7 @@ struct GraphView: View {
         carried = 0
         lastTick = nil
         framed = false
-        simulation = GraphState(graph)
+        simulation = GraphState(graph, dimension: dimension)
 
         // The motion is the *explanation* — a graph that snaps to its answer never shows you that
         // the answer was arrived at. But a user who has asked not to be moved gets the arrangement

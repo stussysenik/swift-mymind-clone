@@ -162,13 +162,13 @@ struct GraphSimulationTests {
     func heldNodeIsTheUsersBusiness() {
         var state = GraphState(fixture())
         state.held = 0
-        state.nodes[0].position = SIMD2(500, 500)
+        state.nodes[0].position = SIMD3(500, 500, 0)
 
         let stepped = GraphSimulation.step(state)
 
         // It stays exactly where the finger put it, and carries no velocity to fling itself away
         // with when it is let go.
-        #expect(stepped.nodes[0].position == SIMD2(500, 500))
+        #expect(stepped.nodes[0].position == SIMD3(500, 500, 0))
         #expect(stepped.nodes[0].velocity == .zero)
         // But the graph felt it: everything else has been shoved by a node that is now across the
         // screen. Dragging a node drags its neighbours.
@@ -209,6 +209,51 @@ struct GraphSimulationTests {
         // Not an optimisation so much as a refusal to keep the GPU warm redrawing a still image.
         #expect(GraphSimulation.advance(settled, by: 1.0 / 60, carrying: &remainder) == settled)
         #expect(remainder == 0)
+    }
+
+    @Test("a planar seed stays planar — the 2D graph is the 3D simulation on a plane")
+    func planarSeedNeverLeavesThePlane() {
+        // The whole claim of the SIMD3 generalization: the dimension lives in the seeding, not the
+        // stepping. Every force on a z-zero layout is in-plane — including the deterministic shove
+        // that separates coincident nodes — so z is not *clamped* at zero, it *remains* zero, and
+        // exactly, not approximately: no arithmetic in the step can manufacture a z from zeros.
+        let settled = settle(GraphState(fixture()))
+        #expect(settled.nodes.allSatisfy { $0.position.z == 0 && $0.velocity.z == 0 })
+    }
+
+    @Test("a spatial seed settles off the plane, deterministically, within the same bound")
+    func spatialLayoutIsAsProvenAsThePlanarOne() {
+        let start = GraphState(fixture(), dimension: .spatial)
+
+        // Actually three-dimensional — a volume that settled onto a plane would be the 2D graph
+        // wearing a camera it does not need.
+        #expect(start.nodes.contains { $0.position.z != 0 })
+
+        // Every property the planar case proves, unchanged by the third component: the same seed
+        // draws the same picture, the annealing bound is dimension-blind, and nothing is nan.
+        #expect(GraphState(fixture(), dimension: .spatial) == start)
+        #expect(settle(start, steps: 120) == settle(start, steps: 120))
+
+        let resting = try! #require(restingStep(start))
+        #expect(resting <= GraphSimulation.settlingBound)
+
+        let settled = settle(start)
+        #expect(settled.nodes.contains { $0.position.z != 0 })
+        #expect(settled.nodes.allSatisfy {
+            $0.position.x.isFinite && $0.position.y.isFinite && $0.position.z.isFinite
+        })
+    }
+
+    @Test("what is connected ends up together in three dimensions too")
+    func connectedNodesFinishCloserInSpace() {
+        let settled = settle(GraphState(fixture(clusters: 3, each: 4), dimension: .spatial))
+        let position = Dictionary(
+            uniqueKeysWithValues: settled.nodes.map { ($0.id, $0.position) }
+        )
+        #expect(
+            simd_distance(position["c0-0"]!, position["c0-1"]!)
+                < simd_distance(position["c0-0"]!, position["c1-0"]!)
+        )
     }
 
     @Test("a graph the size of a real shelf steps inside a frame")

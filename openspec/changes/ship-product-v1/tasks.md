@@ -29,9 +29,9 @@ owner scope in `linkSemantic`, fix written and tested (26/26 green), snapshot
 taken (`backups/pre-edges-fix-20260714-040450.surql`). Remaining is execution:
 - [x] 1.1 Scaffold `materialize-graph-edges` change in mymind-api; snapshot live store — done in mymind-api (see status above)
 - [x] 1.2 Run `scripts/backfill-verify.ts` planted-fixture gate against staging/local — superseded by the red/green `linkSemantic` fix in mymind-api (its tasks 2–3)
-- [ ] 1.3 Deploy the fix (push → Coolify → `/health` green), then run Pass C via `scripts/backfill-http.ts edges` against live; record edge count; clean up the `graphprobe-*@verify.dev` diagnosis artifacts
-- [ ] 1.4 Inspect edge distribution (degree histogram via one SurrealQL query); if near-zero or hairball, tune `SEMANTIC_EDGE_THRESHOLD` per design D2 and re-run (idempotent)
-- [ ] 1.5 Verify from the client with no client changes (requires WS0): open graph, edges render; record a screenshot in the change
+- [x] 1.3 Fix already deployed (running container verified); Pass C run on live 2026-07-17 → 9,076 semantic edges over 3,187 cards; fresh snapshot `/root/pre-passC-20260717.surql` (67 MB) taken first. `graphprobe-*` artifact already absent; unrelated `smoke*@verify.dev` users found and flagged (not deleted — see mymind-api tasks 7). Detail in mymind-api `materialize-graph-edges` tasks 5–8
+- [x] 1.4 Distribution healthy, no tuning: mean degree 2.93, histogram {1:74, 2:58, 3:2962} — K=3 dominant, neither near-zero nor hairball; `SEMANTIC_EDGE_THRESHOLD=0.62` unchanged
+- [ ] 1.5 Verify from the client with no client changes (WS0 done): open graph, edges render; record a screenshot *(device task — user's testing session; folds into 6.2)*
 
 ## 2. WS2 — Guest door (backend + client; verify: fresh install → browse showcase, zero writes possible)
 - [ ] 2.1 Backend: scaffold `open-guest-door` in mymind-api reconciled with `enforce-content-fidelity` (implement its public-routes subset: `GET /v1/public/feed|search|cards/:id` scoped to `SHOWCASE_USER_ID`, plus minimum fidelity quarantine so audited-bad images are excluded)

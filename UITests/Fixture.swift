@@ -143,6 +143,22 @@ extension XCUIApplication {
         descendants(matching: .any)[identifier].firstMatch
     }
 
+    /// The element, made reachable by walking the sheet it lives in.
+    ///
+    /// The theme editor opens at a medium detent on purpose — half the point of editing a
+    /// palette is watching the app behind it wear the change — which means most of its `Form`
+    /// starts below the fold. And a List row below the fold is not merely unhittable, it is
+    /// not in the accessibility tree at all. So the journey swipes upward (which raises the
+    /// detent first and scrolls the form after) until the row it is after is really there,
+    /// then walks back down for rows it overshot. Bounded both ways: a journey that can
+    /// scroll forever is a journey that can hang forever.
+    func revealed(_ identifier: String) -> XCUIElement {
+        let target = element(identifier)
+        for _ in 0..<5 where !target.isHittable { swipeUp() }
+        for _ in 0..<5 where !target.isHittable { swipeDown() }
+        return target
+    }
+
     /// Every journey starts here: signed in, on the storefront, having never rendered
     /// the sign-in screen — because sign-in is proven exhaustively at the package tier,
     /// not re-walked before each journey.

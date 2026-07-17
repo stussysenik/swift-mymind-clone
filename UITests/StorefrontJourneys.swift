@@ -610,9 +610,9 @@ final class StorefrontJourneys: XCTestCase {
 
         // A preset is read-only, so authoring begins by forking it — and the fork is worn the moment
         // it exists, which is what makes the next line edit the theme the app is actually wearing.
-        app.element(AccessibilityID.themeDuplicate).tap()
+        app.revealed(AccessibilityID.themeDuplicate).tap()
 
-        let background = app.element(AccessibilityID.themeHex(Role.background.rawValue))
+        let background = app.revealed(AccessibilityID.themeHex(Role.background.rawValue))
         XCTAssertTrue(background.waitForExistence(timeout: 5))
         background.tap()
         // Whatever the fork's background was, typed over rather than appended to.
@@ -620,7 +620,7 @@ final class StorefrontJourneys: XCTestCase {
         app.menuItems["Select All"].firstMatch.tap()
         background.typeText("\(authored)\n")
 
-        let name = app.element(AccessibilityID.themeName)
+        let name = app.revealed(AccessibilityID.themeName)
         XCTAssertTrue(name.waitForExistence(timeout: 5))
         let authoredName = try XCTUnwrap(name.value as? String, "The authored theme has no name.")
 
@@ -642,7 +642,7 @@ final class StorefrontJourneys: XCTestCase {
             "The theme the user authored is gone; only the shipped presets came back."
         )
 
-        let restored = relaunched.element(AccessibilityID.themeHex(Role.background.rawValue))
+        let restored = relaunched.revealed(AccessibilityID.themeHex(Role.background.rawValue))
         XCTAssertTrue(restored.waitForExistence(timeout: 5))
         XCTAssertEqual(
             restored.value as? String,

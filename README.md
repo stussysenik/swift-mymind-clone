@@ -1,27 +1,30 @@
-Note: GenUI is just for organization. I think what I'm sort of realizing that the ML/AI part is mostly just for like the core organization... since this is mostly about the data-first properly having the data model and then like visually rendering and such I'd say okay!
+# MyMind (Swift)
 
-# swift-mymind-clone
+Constellation cards render from a shared contract; this app owns no database.
 
-The native Swift (SwiftUI) client of the mymind constellation — one product
-re-implemented across five stacks (Next, Nuxt, Redwood, Swift, Laravel).
+**Reviewed 2026-11-27** · 2026-07-01 → 2026-07-17 · 27 commits
 
-## Data backend
+- **What it is** — SwiftUI client for the mymind constellation, one of five stacks around one API.
+- **Focus** — Search, graph and theming against `mymind-api` (Elysia on Bun, SurrealDB Cloud).
+- **Learning outcome** — Browse cards, follow semantic edges and edit the palette you are wearing.
+- **Innovation** — Logic lives in the `MyMind` Swift package with a five-dependency budget; the Xcode target is a shell, so `swift test` covers reducers without a simulator.
+- **Build** — 16-day build, 27 commits
 
-This client owns no data logic and no database. All cards, search, and graph data
-come from the shared backend **`mymind-api`**
-([github.com/stussysenik/mymind-api](https://github.com/stussysenik/mymind-api)) —
-Elysia on Bun + SurrealDB Cloud, the single data source for every stack repo.
+## Screenshots / evidence
 
-Swift consumes it over `mymind-api`'s **OpenAPI contract**: `Codable` models and a
-`URLSession` client are generated from the document at `GET /openapi/json` (via
-[apple/swift-openapi-generator](https://github.com/apple/swift-openapi-generator)),
-so the Swift surface stays in lockstep with the shared API and there is no bespoke
-backend in this repo.
+No captured visual surface — SwiftUI journeys are gated through `Scripts/ci.sh`, and no simulator shot is committed.
 
-Auth is native SurrealDB JWT: every `/v1` request sends
-`Authorization: Bearer <jwt>`. The backend's record permissions enforce scoping.
+## Run
 
-The backend base URL is configuration (`MYMIND_API_BASE_URL`); a local self-hosted
-`mymind-api` and the cloud deployment differ only by that value.
+```sh
+swift test
+xcodegen generate
+open MyMind.xcodeproj
+./Scripts/ci.sh
+```
 
-See `openspec/changes/consume-mymind-api/` for the design of this integration.
+## Details
+
+- `Codable` models and the `URLSession` client are generated from `GET /openapi/json`.
+- Each `/v1` call sends a SurrealDB bearer JWT; record permissions enforce scope.
+- Release archives pin the API origin in `project.yml` rather than falling back to localhost.
